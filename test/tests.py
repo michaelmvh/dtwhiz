@@ -6,7 +6,6 @@ outside the repository, and together cover scores for a grid of shapes, both
 query file formats and exact results on 0/1 signals.
 """
 
-import re
 from pathlib import Path
 
 import matplotlib.colors as mcolors
@@ -233,9 +232,9 @@ def protein_lookup_test() -> bool:
         # One pass over the reference per query.
         query_batch_size=len(templates[0]),
     )
-    dtwax_scores, _stdout = test_utils.launch_DTWax(
+    dtwax_scores = test_utils.launch_DTWax(
         ref_data_file, queries_data_file, shape, query_format=query_format
-    )
+    ).scores
     # dtw-python is given what the files hold, which is what DTWax read.
     python_scores = test_utils.launch_python_dtw(
         test_utils.read_reference_data(ref_data_file),
@@ -298,7 +297,7 @@ def performance_test() -> bool:
     ref_data_file, queries_data_file = test_utils.write_data(
         reference, queries, test_utils.QueryFormat.BINARY
     )
-    _dtwax_scores, std_out = test_utils.launch_DTWax(
+    dtwax_output = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
         test_utils.DataShape(
@@ -310,14 +309,12 @@ def performance_test() -> bool:
         ),
         query_format=test_utils.QueryFormat.BINARY,
     )
-    for line in std_out:
-        match = re.search(r"TIMING:\s([\d.]+)\sms\s\(concurrent_DTW_kernel_launch\)", line.strip())
-        if match:
-            kernel_runtime = float(match.group(1))
-            print(f"DTWax kernel ran in {kernel_runtime} ms")
-            return True
-    message = "DTWax did not print a TIMING line for concurrent_DTW_kernel_launch."
-    raise test_utils.DTWaxError(message)
+    kernel_stage = "concurrent_DTW_kernel_launch"
+    if kernel_stage not in dtwax_output.timings_in_ms:
+        message = f"DTWax did not print a TIMING line for {kernel_stage}."
+        raise test_utils.DTWaxError(message)
+    print(f"DTWax kernel ran in {dtwax_output.timings_in_ms[kernel_stage]} ms")
+    return True
 
 
 @harness_test(in_default_set=False)
@@ -335,21 +332,20 @@ def by_data_file_single_query() -> bool:
     ref_data_file, queries_data_file = test_utils.write_data(
         reference, queries, test_utils.QueryFormat.BINARY
     )
-    _dtwax_scores, dtwax_stdout = test_utils.launch_DTWax(
+    shape = test_utils.DataShape(
+        ref_len=len(reference),
+        query_len=len(queries[0]),
+        num_queries=len(queries),
+        segment_size=segment_size,
+    )
+    dtwax_output = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
-        test_utils.DataShape(
-            ref_len=len(reference),
-            query_len=len(queries[0]),
-            num_queries=len(queries),
-            segment_size=segment_size,
-        ),
+        shape,
         thorough=True,
         query_format=test_utils.QueryFormat.BINARY,
     )
-    dtwax_matrices = test_utils.process_stdout(
-        dtwax_stdout, len(reference), len(queries[0]), len(queries)
-    )
+    dtwax_matrices = test_utils.read_and_delete_debug_matrices(dtwax_output, shape)
     # The four cost matrices of the first query, one per channel of the last axis.
     dtwax_matrices_of_first_query = dtwax_matrices[0]
     _python_score, python_costs = test_utils.python_dtw_score_matrix(reference, query)
@@ -408,21 +404,21 @@ def by_data_file() -> bool:
     ref_data_file, queries_data_file = test_utils.write_data(
         reference, queries, test_utils.QueryFormat.BINARY
     )
-    dtwax_scores, dtwax_stdout = test_utils.launch_DTWax(
+    shape = test_utils.DataShape(
+        ref_len=len(reference),
+        query_len=len(queries[0]),
+        num_queries=len(queries),
+        segment_size=2,
+    )
+    dtwax_output = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
-        test_utils.DataShape(
-            ref_len=len(reference),
-            query_len=len(queries[0]),
-            num_queries=len(queries),
-            segment_size=2,
-        ),
+        shape,
         thorough=True,
         query_format=test_utils.QueryFormat.BINARY,
     )
-    dtwax_matrices = test_utils.process_stdout(
-        dtwax_stdout, len(reference), len(queries[0]), len(queries)
-    )
+    dtwax_scores = dtwax_output.scores
+    dtwax_matrices = test_utils.read_and_delete_debug_matrices(dtwax_output, shape)
     python_scores: list[float] = []
     for i, query in enumerate(queries):
         python_score, python_matrix = test_utils.python_dtw_score_matrix(reference, query)

@@ -8,7 +8,6 @@ import multiprocessing as mp
 import pickle
 import re
 import shutil
-import struct
 import subprocess
 import tempfile
 import time
@@ -62,6 +61,14 @@ PRINTED_SCORE_ROUNDING = 0.5e-7
 # DTWax writes one `float4` per cost matrix cell: four 32-bit floats.
 FLOATS_PER_DEBUG_CELL = 4
 BYTES_PER_DEBUG_CELL = 16
+DEBUG_FLOAT_DTYPE = np.dtype("<f4")
+
+# What DTWax prints (see src/main.cpp and the TIMERSTOP macro in hpc_helpers.hpp).
+RESULTS_HEADING = "Results:"
+# A result row: query number, QUERY_LEN, REF_LEN and score.
+NUM_RESULT_COLUMNS = 4
+TIMING_LINE_PATTERN = re.compile(r"TIMING: (?P<milliseconds>\S+) ms \((?P<label>\w+)\)")
+DEBUG_FILE_LINE_START = "Writing debug data to "
 DEBUG_CHANNEL_NAMES = ("cost", "cost of the left neighbour", "cost above", "diagonal cost")
 
 
@@ -89,6 +96,18 @@ class QueryFormat(enum.StrEnum):
     TEXT = "text"
     # Raw little-endian 32-bit floats, query after query, with no header.
     BINARY = "binary"
+
+
+@dataclasses.dataclass(frozen=True)
+class DTWaxOutput:
+    """What one run of DTWax printed, as far as the harness uses it."""
+
+    # One score per query, in query order.
+    scores: list[float]
+    # The time DTWax measured for each of its stages, from its `TIMING:` lines.
+    timings_in_ms: dict[str, float]
+    # The file a debug build wrote every cost matrix to; None for a normal build.
+    debug_matrix_file: Path | None
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -193,11 +212,11 @@ def run_test(reference: Signal, queries: SignalBatch, configuration: RunConfigur
     # dtw-python is given what the files hold, which is what DTWax will read.
     reference_in_file = read_reference_data(ref_data_file)
     queries_in_file = read_query_data(queries_data_file, query_format, shape.query_len)
-    ref_len, query_len, num_queries = shape.ref_len, shape.query_len, shape.num_queries
+    ref_len, query_len, _num_queries = shape.ref_len, shape.query_len, shape.num_queries
     if configuration.comparison_mode is ComparisonMode.EXACT:
         score_comparison.require_exact_arithmetic(reference_in_file, queries_in_file)
 
-    dtwax_scores, dtwax_stdout = launch_DTWax(
+    dtwax_output = launch_DTWax(
         ref_data_file,
         queries_data_file,
         shape,
@@ -208,8 +227,8 @@ def run_test(reference: Signal, queries: SignalBatch, configuration: RunConfigur
         python_scores_and_cost_matrices = launch_python_dtw_with_cost_matrices(
             reference_in_file, queries_in_file
         )
-        dtwax_matrices = process_stdout(dtwax_stdout, ref_len, query_len, num_queries)
-        dtwax_scores_and_cost_matrices = list(zip(dtwax_scores, dtwax_matrices, strict=True))
+        dtwax_matrices = read_and_delete_debug_matrices(dtwax_output, shape)
+        dtwax_scores_and_cost_matrices = list(zip(dtwax_output.scores, dtwax_matrices, strict=True))
         return compare_scores_and_matrices(
             dtwax_scores_and_cost_matrices,
             python_scores_and_cost_matrices,
@@ -217,46 +236,104 @@ def run_test(reference: Signal, queries: SignalBatch, configuration: RunConfigur
         )
     python_scores = launch_python_dtw(reference_in_file, queries_in_file)
     return compare_scores(
-        dtwax_scores, python_scores, query_len, ref_len, configuration.comparison_mode
+        dtwax_output.scores, python_scores, query_len, ref_len, configuration.comparison_mode
     )
 
 
 def read_debug_matrix(
     debug_file: Path, ref_len: int, query_len: int, num_queries: int
 ) -> DebugCostMatrices:
-    """Read the debug cost matrices that a debug build of DTWax wrote for every query."""
+    """Read the debug cost matrices that a debug build of DTWax wrote for every query.
+
+    The file is one `float4` per cell with no header: query after query, and
+    within a query one row per query index, each holding `ref_len` cells.
+    Raises DTWaxError if the file does not have exactly the size of that layout.
+    """
     data = debug_file.read_bytes()
-
-    num_cells = len(data) // BYTES_PER_DEBUG_CELL
-
-    cells = [
-        struct.unpack(
-            f"{FLOATS_PER_DEBUG_CELL}f",
-            data[cell_index * BYTES_PER_DEBUG_CELL : (cell_index + 1) * BYTES_PER_DEBUG_CELL],
+    expected_num_bytes = num_queries * query_len * ref_len * BYTES_PER_DEBUG_CELL
+    if len(data) != expected_num_bytes:
+        message = (
+            f"The debug file {debug_file} holds {len(data)} bytes, but {num_queries} cost "
+            f"matrices of {query_len} x {ref_len} cells take {expected_num_bytes} bytes."
         )
-        for cell_index in range(num_cells)
-    ]
-
-    return np.array(cells, dtype=np.float32).reshape(
-        num_queries, query_len, ref_len, FLOATS_PER_DEBUG_CELL
+        raise DTWaxError(message)
+    return (
+        np.frombuffer(data, dtype=DEBUG_FLOAT_DTYPE)
+        .astype(np.float32)
+        .reshape(num_queries, query_len, ref_len, FLOATS_PER_DEBUG_CELL)
     )
 
 
-def process_stdout(
-    dtwax_stdout: list[str], ref_len: int, query_len: int, num_queries: int
+def read_and_delete_debug_matrices(
+    dtwax_output: DTWaxOutput, shape: DataShape
 ) -> DebugCostMatrices:
     """Load the debug cost matrices from the file that DTWax's output names, then delete it."""
-    for line in dtwax_stdout:
-        if line.startswith("Writing debug data to"):
-            debug_file = Path(line.split()[-1])
-            matrices = read_debug_matrix(debug_file, ref_len, query_len, num_queries)
-            debug_file.unlink()
-            return matrices
-    message = (
-        'DTWax did not print a "Writing debug data to" line. '
-        "Only the debug build, which a thorough run uses, writes the cost matrices."
+    if dtwax_output.debug_matrix_file is None:
+        message = (
+            'DTWax did not print a "Writing debug data to" line. '
+            "Only the debug build, which a thorough run uses, writes the cost matrices."
+        )
+        raise DTWaxError(message)
+    matrices = read_debug_matrix(
+        dtwax_output.debug_matrix_file, shape.ref_len, shape.query_len, shape.num_queries
     )
-    raise DTWaxError(message)
+    dtwax_output.debug_matrix_file.unlink()
+    return matrices
+
+
+def parse_dtwax_stdout(stdout: str, shape: DataShape) -> DTWaxOutput:
+    """Extract the scores, timings and debug file name from what DTWax printed.
+
+    DTWax prints a `Results:` line, a header line, and then one row per query:
+    query number, QUERY_LEN, REF_LEN and score, separated by tabs. The rows
+    are checked against the shape DTWax was built for. Raises DTWaxError
+    unless there is exactly one row per query, numbered in order from 0, each
+    repeating the expected lengths and ending in a number. A binary left over
+    from a build for another shape, or a result table cut short, therefore
+    cannot be mistaken for a result.
+    """
+    lines = stdout.splitlines()
+    try:
+        results_line_number = lines.index(RESULTS_HEADING)
+    except ValueError:
+        message = f'DTWax did not print a "{RESULTS_HEADING}" line.'
+        raise DTWaxError(message) from None
+
+    scores: list[float] = []
+    for line in lines[results_line_number + 1 :]:
+        fields = line.split("\t")
+        # Special case: the header line and anything printed after the table
+        # (timings, the debug file name) do not start with a query number.
+        if len(fields) != NUM_RESULT_COLUMNS or not fields[0].isdecimal():
+            continue
+        expected_start = [str(len(scores)), str(shape.query_len), str(shape.ref_len)]
+        if fields[:3] != expected_start:
+            message = (
+                f"DTWax printed the result row {line!r}, but the next row should start with "
+                f"query number {len(scores)}, QUERY_LEN {shape.query_len} and REF_LEN "
+                f"{shape.ref_len}. The binary may have been built for another shape."
+            )
+            raise DTWaxError(message)
+        try:
+            # Special case: "inf" and "nan" are numbers here. They are kept, so
+            # that the comparison reports them as mismatches of that query.
+            scores.append(float(fields[3]))
+        except ValueError:
+            message = f"DTWax printed the result row {line!r}, whose score is not a number."
+            raise DTWaxError(message) from None
+    if len(scores) != shape.num_queries:
+        message = f"DTWax printed {len(scores)} result rows for {shape.num_queries} queries."
+        raise DTWaxError(message)
+
+    timings_in_ms: dict[str, float] = {}
+    debug_matrix_file: Path | None = None
+    for line in lines:
+        timing_match = TIMING_LINE_PATTERN.fullmatch(line)
+        if timing_match:
+            timings_in_ms[timing_match.group("label")] = float(timing_match.group("milliseconds"))
+        if line.startswith(DEBUG_FILE_LINE_START):
+            debug_matrix_file = Path(line.removeprefix(DEBUG_FILE_LINE_START).strip())
+    return DTWaxOutput(scores, timings_in_ms, debug_matrix_file)
 
 
 def as_float32_signal(signal: Signal) -> Float32Signal:
@@ -390,12 +467,12 @@ def launch_DTWax(  # noqa: N802
     *,
     thorough: bool = False,
     query_format: QueryFormat,
-) -> tuple[list[float], list[str]]:
-    """Build DTWax for the given data shape, run it, and return its scores and output lines.
+) -> DTWaxOutput:
+    """Build DTWax for the given data shape, run it, and return what it printed.
 
     A thorough run uses the debug build, which also writes every cost matrix to a file.
     Raises InvalidShapeError, before building, if DTWax cannot process the shape,
-    and DTWaxError if the build or the run fails.
+    and DTWaxError if the build or the run fails or the output is not as expected.
     """
     validate_data_shape(shape)
     build_script = SCRIPT_DIR.parent / "build" / "build_DTWax_v2.sh"
@@ -454,17 +531,7 @@ def launch_DTWax(  # noqa: N802
 
     print(f"DTWax ran in {(time.perf_counter() - start_time) * 1000:.2f} ms")
 
-    # The scores are the last column of the table that follows the "Results:" line.
-    dtwax_stdout = result.stdout.strip().split("\n")
-    found_results = False
-    scores: list[float] = []
-    for line in dtwax_stdout:
-        if "Results:" in line:
-            found_results = True
-            continue
-        if found_results and re.match(r"^\d+\s+\d+\s+\d+\s+\d+", line.strip()):
-            scores.append(float(line.strip().split()[-1]))
-    return scores, dtwax_stdout
+    return parse_dtwax_stdout(result.stdout, shape)
 
 
 def launch_python_dtw(reference: Float32Signal, queries: Float32SignalBatch) -> list[float]:

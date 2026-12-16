@@ -25,7 +25,12 @@ MAIN_FILE = main.cpp
 # This also picks up data_dims.hpp, which build/build_DTWax_v2.sh generates.
 INCLUDED_FILES = $(wildcard include/*.hpp include/*.cpp)
 
-.PHONY: all debug format clean
+# The formatter version is pinned so that everyone, and CI, gets identical output.
+# uvx (from uv) downloads and runs exactly that version.
+CLANG_FORMAT ?= uvx clang-format@23.1.8
+FORMATTED_FILES = $(MAIN_FILE) include/*.hpp include/*.cpp
+
+.PHONY: all debug format format-check clean
 
 all: main
 
@@ -37,8 +42,13 @@ main: $(MAIN_FILE) $(INCLUDED_FILES)
 main_debug: $(MAIN_FILE) $(INCLUDED_FILES)
 	$(HIPCC) $(HIPCFLAGS) -DHIP_DEBUG -Wextra -Werror -g -O0 $(CXXFLAGS) -v $(MAIN_FILE) -o main_debug
 
+# Rewrite the sources in place to match ../.clang-format.
 format:
-	clang-format -i *.cpp include/*.hpp include/*.cpp
+	$(CLANG_FORMAT) -i $(FORMATTED_FILES)
+
+# Fail, without changing anything, if any source does not match ../.clang-format.
+format-check:
+	$(CLANG_FORMAT) --dry-run --Werror $(FORMATTED_FILES)
 
 clean:
 	rm -rf main main_debug

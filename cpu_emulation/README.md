@@ -222,14 +222,19 @@ At the time of writing the list has three groups (details in the file):
 
 ## Compiler warnings
 
-All code here compiles with `-Wall -Wextra -Werror`. The kernel source needs
-these relaxed, for the kernel only:
+All code here, and the kernel source it includes, is compiled with the
+repository's strict warning set as errors: `WARNING_FLAGS` in
+`src/warning_flags.mk`, the same list the GPU build uses. That list is written
+for clang; for g++ the `Makefile` swaps three clang-only names for g++'s
+equivalents (`-Wshadow-all` -> `-Wshadow`, `-Wmissing-prototypes` ->
+`-Wmissing-declarations`, `-Wconditional-uninitialized` -> none).
+
+What remains relaxed:
 
 | Flag | Where | Why |
 | --- | --- | --- |
-| `-Wno-unknown-pragmas` | `Makefile`, for `kernel_under_test.cpp` | The kernel uses `#pragma unroll`, which only `hipcc` knows. |
-| `-Wunused-parameter` ignored | pragma around `#include "DTW.cpp"` | `num_entries` is never used; `query_batch` only in debug builds. (`src/Makefile` passes `-Wno-unused-parameter` too.) |
-| `-Wmaybe-uninitialized` ignored (g++ only) | same pragma | In the `float` instantiation `last_col_penalty_shuffled` is passed to `__shfl_down` before it is first assigned (line 239). The values turn out not to be used; the tracked run reports them as a note. |
+| `-Wno-unknown-pragmas` (g++ only) | `Makefile`, for `kernel_under_test.cpp` | The kernel uses `#pragma unroll`, which clang (and so `hipcc`) knows and g++ does not. |
+| `-Wfloat-equal` ignored for two functions | pragma in `emulator/tracked_float.cpp` | `operator==` and `operator!=` of `TrackedFloat` are the kernel's float comparisons, so they must compare floats. |
 | `-fno-sanitize=bounds` | `Makefile`, sanitizer builds of `kernel_under_test.cpp` only | UBSan would abort at the known read past the end of `penalty_last_col`, which the emulator reports itself. Remove together with that expected failure. |
 | `ASAN_OPTIONS=detect_stack_use_after_return=0` | `Makefile`, sanitizer runs | Not a relaxation for the kernel but for speed: that check gives each of the emulator's many short-lived stacks a large shadow stack. |
 

@@ -195,7 +195,7 @@ namespace
     {
       references.push_back(align_with_reference_dtw(signals.reference, query, kernel.forbids_reference_deletion));
       every_reference_distance_is_infinite =
-          every_reference_distance_is_infinite && references.back().distance() == INFINITY;
+          every_reference_distance_is_infinite && std::isinf(references.back().distance());
     }
     if (every_reference_distance_is_infinite)
     {

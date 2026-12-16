@@ -41,13 +41,28 @@ endif
 # addition into one fused multiply-add on its own. The kernel and the
 # reference DTW ask for every fused operation explicitly, and results are
 # compared bit for bit.
-common_flags := -std=c++20 -O1 -g -ffp-contract=off -Wall -Wextra -Werror $(sanitizer_flags) -I. -MMD -MP
+common_flags := -std=c++20 -O1 -g -ffp-contract=off $(sanitizer_flags) -I. -MMD -MP
 
-# Extra flags for kernel_under_test.cpp, the one file that includes the kernel source:
-#   -Wno-unknown-pragmas  the kernel uses `#pragma unroll`, which only hipcc knows.
-#                         (The other warnings the kernel needs relaxed are switched off
-#                         by pragmas around its #include; see kernel_under_test.cpp.)
-kernel_flags := -Wno-unknown-pragmas $(kernel_sanitizer_flags) -Ifake_hip_include -I$(kernel_include_directory)
+# WARNING_FLAGS: the repository's strict warning set, every warning an error.
+# All code here, and the kernel source it includes, is compiled with it.
+include $(repository_root)/src/warning_flags.mk
+# Special case: that list is written for clang. g++ rejects three of the names,
+# so for g++ they are replaced by its own closest equivalents
+# (-Wconditional-uninitialized has none beyond -Wall's -Wmaybe-uninitialized).
+compiler_is_clang := $(shell $(CXX) --version 2>/dev/null | grep -c clang)
+ifeq ($(compiler_is_clang),0)
+WARNING_FLAGS := $(filter-out -Wshadow-all -Wconditional-uninitialized -Wmissing-prototypes,$(WARNING_FLAGS)) \
+                 -Wshadow -Wmissing-declarations
+# The one warning relaxed for the kernel source, and only for g++: the kernel
+# uses `#pragma unroll`, which clang (and so hipcc) knows and g++ does not.
+kernel_warning_relaxations := -Wno-unknown-pragmas
+else
+kernel_warning_relaxations :=
+endif
+common_flags += $(WARNING_FLAGS)
+
+# Extra flags for kernel_under_test.cpp, the one file that includes the kernel source.
+kernel_flags := $(kernel_warning_relaxations) $(kernel_sanitizer_flags) -Ifake_hip_include -I$(kernel_include_directory)
 
 # ---------------------------------------------------------------------------
 # Test shapes. Each is segment_size:query_batch_size:reference_tiles:query_batches:reads, giving

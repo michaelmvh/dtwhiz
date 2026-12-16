@@ -9,20 +9,10 @@ CXX_STANDARD ?= c++20
 CXXFLAGS = -std=$(CXX_STANDARD) -fno-omit-frame-pointer -march=native
 HIPCFLAGS = -O2 --offload-arch=$(OFFLOAD_ARCH)
 
-# Every warning below is an error, in both the normal and the debug build.
+# WARNING_FLAGS: the warnings, all of them errors, for the normal and the debug build.
 # ROCm's own headers are system headers to hipcc, so they are not affected.
-WARNING_FLAGS = -Werror -Wall -Wextra -Wpedantic
-# Implicit conversions that can lose a value, its sign or its precision
-WARNING_FLAGS += -Wconversion -Wsign-conversion -Wdouble-promotion -Wold-style-cast -Wcast-qual -Wcast-align
-# Names that hide other names, and variables read before they are set
-WARNING_FLAGS += -Wshadow-all -Wconditional-uninitialized -Wnull-dereference
-# Mistakes with the preprocessor, printf formats and switch statements
-WARNING_FLAGS += -Wundef -Wunused-macros -Wformat=2 -Wimplicit-fallthrough
-# Comparing floating point numbers with ==, stray semicolons, undeclared non-static functions
-WARNING_FLAGS += -Wfloat-equal -Wextra-semi -Wmissing-prototypes -Wnon-virtual-dtor
-# Deliberately not used: -Weverything. It switches on warnings that contradict the
-# chosen standard (-Wc++98-compat and friends, which reject C++11 features) and
-# layout notes (-Wpadded), and its content changes with every compiler release.
+# The list lives in its own file because the CPU emulation (../cpu_emulation) uses it too.
+include $(dir $(lastword $(MAKEFILE_LIST)))warning_flags.mk
 CXXFLAGS += $(WARNING_FLAGS)
 
 # NO_REF_DEL=1 compiles the cost function that forbids reference deletions.

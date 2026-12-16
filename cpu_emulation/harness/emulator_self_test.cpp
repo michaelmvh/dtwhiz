@@ -39,6 +39,13 @@ namespace
     }
   }
 
+  // Exact equality of two floats, bit for bit. (Written out because `==` on
+  // floats is rejected by -Wfloat-equal, and exact is what these tests mean.)
+  bool is_exactly(float actual, float expected)
+  {
+    return std::memcmp(&actual, &expected, sizeof(float)) == 0;
+  }
+
   // Returns its argument in a way the compiler cannot see through, so that it
   // does not reject the deliberately out-of-bounds indices below at compile time.
   int not_known_at_compile_time(int value)
@@ -100,10 +107,10 @@ namespace
         // Threads with no source thread keep their own value.
         const float expected_from_below = static_cast<float>(thread < 3 ? thread : thread - 3);
         const float expected_from_above = static_cast<float>(thread > 60 ? thread : thread + 3);
-        expect(received_from_three_below[static_cast<std::size_t>(thread)] == expected_from_below,
+        expect(is_exactly(received_from_three_below[static_cast<std::size_t>(thread)], expected_from_below),
                "__shfl_up(v, 3) to give thread " + std::to_string(thread) + " the value of thread t-3 (" +
                    schedule.name() + ")");
-        expect(received_from_three_above[static_cast<std::size_t>(thread)] == expected_from_above,
+        expect(is_exactly(received_from_three_above[static_cast<std::size_t>(thread)], expected_from_above),
                "__shfl_down(v, 3) to give thread " + std::to_string(thread) + " the value of thread t+3 (" +
                    schedule.name() + ")");
       }
@@ -171,8 +178,8 @@ namespace
     expect(has_issue(checker, "out_of_bounds_read/test_buffer"), "an out_of_bounds_read issue");
     expect(has_issue(checker, "out_of_bounds_write/test_buffer"), "an out_of_bounds_write issue");
     expect(!value_read_past_the_end_was_initialised, "an out-of-bounds read to yield an uninitialised value");
-    expect(buffer.data()[-1].raw_value() == 1.0f, "the out-of-bounds write to be dropped");
-    expect(buffer.data()[3].raw_value() == 5.0f, "the in-bounds write to happen");
+    expect(is_exactly(buffer.data()[-1].raw_value(), 1.0f), "the out-of-bounds write to be dropped");
+    expect(is_exactly(buffer.data()[3].raw_value(), 5.0f), "the in-bounds write to happen");
     expect(checker.findings().issues().size() == 2, "no other issue");
   }
 
@@ -207,7 +214,7 @@ namespace
       {
         expect(value_was_initialised_at_block_start[static_cast<std::size_t>(block)] == 0,
                "shared memory to be uninitialised when block " + std::to_string(block) + " starts (" + schedule.name() + ")");
-        expect(value_seen_by_thread_five[static_cast<std::size_t>(block)] == 10.0f + static_cast<float>(block),
+        expect(is_exactly(value_seen_by_thread_five[static_cast<std::size_t>(block)], 10.0f + static_cast<float>(block)),
                "thread 5 to see what thread 0 of its own block wrote (" + schedule.name() + ")");
       }
       expect(has_issue(checker, "out_of_bounds_read/shared_memory"), "an out_of_bounds_read issue for shared memory");
@@ -232,7 +239,7 @@ namespace
     {
       value_seen_by_thread_five = shared_plain_values[0];
     } });
-    expect(value_seen_by_thread_five == 1.0f, "thread 5 to see what thread 0 wrote to the plain shared array");
+    expect(is_exactly(value_seen_by_thread_five, 1.0f), "thread 5 to see what thread 0 wrote to the plain shared array");
 
     // Values created after that launch are ordinary memory, not a shared array:
     // the next launch must not make them uninitialised when its block starts.
@@ -283,13 +290,13 @@ namespace
 
       MemoryChecker orderly_checker;
       const float seen = run_read_and_write_of_one_value(schedule, true, orderly_checker);
-      expect(orderly_checker.findings().issues().empty() && seen == 7.0f,
+      expect(orderly_checker.findings().issues().empty() && is_exactly(seen, 7.0f),
              "no issue, and the new value, when a shuffle separates write and read (" + schedule.name() + ")");
     }
     MemoryChecker ascending_checker, descending_checker;
-    expect(run_read_and_write_of_one_value(all_schedules[0], false, ascending_checker) == 1.0f,
+    expect(is_exactly(run_read_and_write_of_one_value(all_schedules[0], false, ascending_checker), 1.0f),
            "thread 0 to read the old value when it runs first (ascending)");
-    expect(run_read_and_write_of_one_value(all_schedules[1], false, descending_checker) == 7.0f,
+    expect(is_exactly(run_read_and_write_of_one_value(all_schedules[1], false, descending_checker), 7.0f),
            "thread 0 to read the new value when it runs last (descending)");
   }
 
@@ -422,16 +429,16 @@ namespace
     const std::vector<float> query = {1.0f, 2.0f, 3.0f};
     const ReferenceAlignment allowed = align_with_reference_dtw(reference, query, false);
     const ReferenceAlignment forbidden = align_with_reference_dtw(reference, query, true);
-    expect(allowed.cost(0, 0) == 0.0f && allowed.cost(0, 1) == 4.0f && allowed.cost(1, 0) == 1.0f &&
-               allowed.cost(1, 1) == 1.0f && allowed.cost(2, 0) == 5.0f && allowed.cost(2, 1) == 1.0f &&
-               allowed.distance() == 1.0f,
+    expect(is_exactly(allowed.cost(0, 0), 0.0f) && is_exactly(allowed.cost(0, 1), 4.0f) && is_exactly(allowed.cost(1, 0), 1.0f) &&
+               is_exactly(allowed.cost(1, 1), 1.0f) && is_exactly(allowed.cost(2, 0), 5.0f) && is_exactly(allowed.cost(2, 1), 1.0f) &&
+               is_exactly(allowed.distance(), 1.0f),
            "the hand-computed matrix when reference deletions are allowed");
-    expect(forbidden.cost(0, 0) == 0.0f && forbidden.cost(0, 1) == infinity && forbidden.cost(1, 0) == 1.0f &&
-               forbidden.cost(1, 1) == 1.0f && forbidden.cost(2, 0) == 5.0f && forbidden.cost(2, 1) == 1.0f,
+    expect(is_exactly(forbidden.cost(0, 0), 0.0f) && is_exactly(forbidden.cost(0, 1), infinity) && is_exactly(forbidden.cost(1, 0), 1.0f) &&
+               is_exactly(forbidden.cost(1, 1), 1.0f) && is_exactly(forbidden.cost(2, 0), 5.0f) && is_exactly(forbidden.cost(2, 1), 1.0f),
            "the hand-computed matrix when reference deletions are forbidden");
-    expect(allowed.cost_on_the_diagonal(0, 0) == 0.0f && allowed.cost_on_the_diagonal(0, 1) == infinity &&
-               allowed.cost_on_the_diagonal(1, 0) == infinity && allowed.cost_to_the_left(1, 0) == infinity &&
-               allowed.cost_above(0, 1) == infinity && allowed.cost_on_the_diagonal(2, 1) == 1.0f,
+    expect(is_exactly(allowed.cost_on_the_diagonal(0, 0), 0.0f) && is_exactly(allowed.cost_on_the_diagonal(0, 1), infinity) &&
+               is_exactly(allowed.cost_on_the_diagonal(1, 0), infinity) && is_exactly(allowed.cost_to_the_left(1, 0), infinity) &&
+               is_exactly(allowed.cost_above(0, 1), infinity) && is_exactly(allowed.cost_on_the_diagonal(2, 1), 1.0f),
            "the border values the kernel must use");
 
     // Global alignment: a spike in a corner cell cannot be avoided, so it costs (5 - 1)^2 = 16.
@@ -441,7 +448,7 @@ namespace
       {
         for (const std::vector<float> &spiked_query : signals.queries)
         {
-          expect(align_with_reference_dtw(signals.reference, spiked_query, false).distance() == 16.0f,
+          expect(is_exactly(align_with_reference_dtw(signals.reference, spiked_query, false).distance(), 16.0f),
                  "distance 16 for " + signals.name);
         }
       }

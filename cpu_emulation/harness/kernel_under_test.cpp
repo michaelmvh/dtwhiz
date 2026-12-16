@@ -34,23 +34,8 @@ static_assert(QUERY_BATCH_SIZE % WARP_SIZE == 0, "QUERY_BATCH_SIZE must be a mul
 #include <hip/amd_detail/host_defines.h>
 #include <hip/hip_cooperative_groups.h>
 
-// Warnings switched off for the kernel source only (the reasons are listed in
-// cpu_emulation/README.md):
-//   -Wunused-parameter   num_entries is never used, query_batch only in debug
-//                        builds; src/Makefile also passes -Wno-unused-parameter.
-//   -Wmaybe-uninitialized (g++ only; clang does not detect it)
-//                        in the float instantiation, last_col_penalty_shuffled
-//                        is passed to __shfl_down before it is first assigned.
-//                        The TrackedFloat instantiation follows such values at
-//                        run time and reports where they go.
-// -Wunknown-pragmas (for the kernel's `#pragma unroll`) cannot be switched off
-// from here with every compiler, so the Makefile passes -Wno-unknown-pragmas
-// for this file.
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
-#endif
+// The kernel source is compiled with the same warnings, as errors, as the rest
+// of this directory. The one relaxation, for g++ only, is in the Makefile.
 
 // As in src/include/DTW.hpp, which cannot itself be compiled here because it
 // launches the kernel with HIP's `<<< >>>` syntax.
@@ -58,8 +43,6 @@ namespace FullDTW
 {
 #include "DTW.cpp"
 } // namespace FullDTW
-
-#pragma GCC diagnostic pop
 
 #include "harness/kernel_under_test.hpp"
 

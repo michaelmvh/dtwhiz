@@ -123,6 +123,11 @@ namespace warp_emulator
     return compare(left, right, [](float a, float b)
                    { return a >= b; });
   }
+  // Special case: -Wfloat-equal is switched off for the next two functions.
+  // They ARE the kernel's `==` and `!=` on float values, so a float comparison
+  // is exactly what they have to perform.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wfloat-equal"
   bool operator==(const TrackedFloat &left, const TrackedFloat &right)
   {
     return compare(left, right, [](float a, float b)
@@ -133,6 +138,7 @@ namespace warp_emulator
     return compare(left, right, [](float a, float b)
                    { return a != b; });
   }
+#pragma GCC diagnostic pop
 
   // HIP defines the device functions min/max(float, float) as fminf/fmaxf and
   // __fmaf_rn as fmaf; the same calls are used here and for plain floats in

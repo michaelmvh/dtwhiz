@@ -17,15 +17,19 @@ from dtw import dtw
 SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 EXE_DIR = os.path.join(SCRIPT_DIR, "dtwax_executables")
 
+
 def run_test(reference, queries, segment_size=1, thorough=False):
     ref_data_file, queries_data_file = write_data(reference, queries)
-    dtwax_results, std_out = launch_DTWax(ref_data_file, queries_data_file, segment_size, thorough=thorough)
+    dtwax_results, std_out = launch_DTWax(
+        ref_data_file, queries_data_file, segment_size, thorough=thorough
+    )
     python_results = launch_python_dtw(ref_data_file, queries_data_file, thorough)
     if thorough:
         dtwax_matrices = process_stdout(std_out, len(reference), len(queries[0]), len(queries))
         dtwax_results = list(zip(dtwax_results, dtwax_matrices))
         return compare_scores_and_matrices(dtwax_results, python_results)
     return compare_scores(dtwax_results, python_results)
+
 
 def read_debug_matrix(file_name, x, y, num_queries):
     with open(file_name, "rb") as f:
@@ -39,7 +43,7 @@ def read_debug_matrix(file_name, x, y, num_queries):
         float4_list = []
         for i in range(num_elements):
             # Unpack the 16 bytes into 4 float values
-            unpacked = struct.unpack('4f', data[i*16:(i+1)*16])  # '4f' means 4 floats
+            unpacked = struct.unpack("4f", data[i * 16 : (i + 1) * 16])  # '4f' means 4 floats
             float4_list.append(unpacked)
 
         # Convert to a numpy array and reshape to (num_reads, y, x, 4)
@@ -47,15 +51,12 @@ def read_debug_matrix(file_name, x, y, num_queries):
 
         return float4_array
 
+
 def process_stdout(dtwax_stdout, ref_len, query_len, num_queries):
-    cost_matrices = [np.full((query_len, ref_len), np.nan)
-                     for _ in range(num_queries)]
-    cost_left_matrices = [np.full((query_len, ref_len), np.nan)
-                          for _ in range(num_queries)]
-    cost_top_matrices = [np.full((query_len, ref_len), np.nan)
-                         for _ in range(num_queries)]
-    cost_diag_matrices = [np.full((query_len, ref_len), np.nan)
-                          for _ in range(num_queries)]
+    cost_matrices = [np.full((query_len, ref_len), np.nan) for _ in range(num_queries)]
+    cost_left_matrices = [np.full((query_len, ref_len), np.nan) for _ in range(num_queries)]
+    cost_top_matrices = [np.full((query_len, ref_len), np.nan) for _ in range(num_queries)]
+    cost_diag_matrices = [np.full((query_len, ref_len), np.nan) for _ in range(num_queries)]
     for line in dtwax_stdout:
         if line.startswith("Writing debug data to"):
             filename = line.split()[-1]
@@ -85,11 +86,13 @@ def write_reference_data(reference, file_path):
         file.write(" ".join(f"{x:.5f}" for x in reference) + "\n")
     return file_path
 
+
 def write_query_data(queries, file_path):
     with open(file_path, "w") as f:
         for query in queries:
             f.write(" ".join(f"{x:.5f}" for x in query) + "\n")
     return file_path
+
 
 def write_data(reference, queries):
     ref_data_file = os.path.join(SCRIPT_DIR, "temp_ref.data")
@@ -100,14 +103,31 @@ def write_data(reference, queries):
     print(f"Wrote query data to {query_data_file}")
     return ref_data_file, query_data_file
 
-def launch_DTWax(ref_data_file, queries_data_file, ref_len, query_len, num_queries, segment_size=1, query_batch_size=64, thorough=False):
+
+def launch_DTWax(
+    ref_data_file,
+    queries_data_file,
+    ref_len,
+    query_len,
+    num_queries,
+    segment_size=1,
+    query_batch_size=64,
+    thorough=False,
+):
     build_script = os.path.join(SCRIPT_DIR, "../build/build_DTWax_v2.sh")
-    build_command = [build_script, 
-                     "-ref_len", str(ref_len),
-                     "-query_len", str(query_len), 
-                     "-num_reads", str(num_queries),
-                     "-segment_size", str(segment_size),
-                     "-query_batch_size", str(query_batch_size)]
+    build_command = [
+        build_script,
+        "-ref_len",
+        str(ref_len),
+        "-query_len",
+        str(query_len),
+        "-num_reads",
+        str(num_queries),
+        "-segment_size",
+        str(segment_size),
+        "-query_batch_size",
+        str(query_batch_size),
+    ]
     if thorough:
         build_command.append("-debug")
         main_executable = "../src/main_debug"
@@ -115,21 +135,18 @@ def launch_DTWax(ref_data_file, queries_data_file, ref_len, query_len, num_queri
         main_executable = "../src/main"
     main_executable = os.path.join(SCRIPT_DIR, main_executable)
 
-    print("Building DTWax", end='\r')
+    print("Building DTWax", end="\r")
     start_time = time.time()
     try:
         subprocess.run(
-            build_command,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=True)
+            build_command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=True
+        )
     except subprocess.CalledProcessError as e:
         print(f"Building DTWax failed.")
         print("stderr:\n", e.stderr.strip())
         return
     print(f"DTWax built in {(time.time() - start_time) * 1000:.2f} ms")
-    
+
     print("Running DTWax  ")
     start_time = time.time()
     start_time = time.perf_counter()
@@ -138,13 +155,13 @@ def launch_DTWax(ref_data_file, queries_data_file, ref_len, query_len, num_queri
             [main_executable, ref_data_file, queries_data_file],
             capture_output=True,
             text=True,
-            check=True
-    )
+            check=True,
+        )
     except subprocess.CalledProcessError as e:
         print(f"Running DTWax failed.")
         print("stderr:\n", e.stderr.strip())
         return
-    
+
     print(f"DTWax ran in {(time.perf_counter() - start_time) * 1000:.2f} ms")
 
     # Process and print lines after "Results:"
@@ -163,7 +180,7 @@ def launch_DTWax(ref_data_file, queries_data_file, ref_len, query_len, num_queri
 
 
 def launch_python_dtw(ref_data_file, queries_data_file, thorough=False):
-    print("Running dtw-python", end='\r')
+    print("Running dtw-python", end="\r")
     start_time = time.time()
     with open(ref_data_file, "r") as file:
         reference = list(map(float, file.readline().strip().split()))
@@ -180,15 +197,20 @@ def launch_python_dtw(ref_data_file, queries_data_file, thorough=False):
     print(f"dtw-python ran in {(time.time() - start_time) * 1000:.2f} ms")
     return python_results
 
+
 def python_dtw_score(reference, query):
-    distance = dtw(reference, query, step_pattern='symmetric1',
-                   dist_method='sqeuclidean', distance_only=True).distance
+    distance = dtw(
+        reference, query, step_pattern="symmetric1", dist_method="sqeuclidean", distance_only=True
+    ).distance
     return np.float32(distance)  # match the 32-bit float precision of DTWax
 
+
 def python_dtw_score_matrix(reference, query):
-    alignment = dtw(query, reference, step_pattern='symmetric1',
-                    dist_method='sqeuclidean', keep_internals=True)
+    alignment = dtw(
+        query, reference, step_pattern="symmetric1", dist_method="sqeuclidean", keep_internals=True
+    )
     return np.float32(alignment.distance), alignment.costMatrix
+
 
 def compare_scores_and_matrices(dtwax_results, python_results):
     # Computes the costs_left, costs_top, and costs_diag matrices
@@ -201,6 +223,7 @@ def compare_scores_and_matrices(dtwax_results, python_results):
     print("#dtwax_results[0][1]##########")
     print(dtwax_results[0][1].shape)
     print("############")
+
     def get_all_python_costs(python_costs):
         M, N = python_costs.shape
         inf_col = np.full((M, 1), np.inf)
@@ -210,13 +233,13 @@ def compare_scores_and_matrices(dtwax_results, python_results):
         python_costs_diag = np.vstack((inf_row, python_costs[:-1, :]))
         python_costs_diag = np.hstack((inf_col, python_costs_diag[:, :-1]))
         python_costs_diag[0, 0] = 0
-        return np.stack((python_costs, python_costs_left, python_costs_top, python_costs_diag), axis=-1)
-    
+        return np.stack(
+            (python_costs, python_costs_left, python_costs_top, python_costs_diag), axis=-1
+        )
+
     print("Analyzing results (scores and cost matrices)")
-    python_results = [(score, get_all_python_costs(matrix))
-                      for score, matrix in python_results]
-    comparisons = [compare_score_and_matrix(d, p)
-                   for d, p in zip(dtwax_results, python_results)]
+    python_results = [(score, get_all_python_costs(matrix)) for score, matrix in python_results]
+    comparisons = [compare_score_and_matrix(d, p) for d, p in zip(dtwax_results, python_results)]
     # if save_failures:
     #     for q, passes, d, p in zip(queries, comparisons, dtwax_results, python_results):
     #         if not passes:
@@ -230,6 +253,7 @@ def compare_scores_and_matrices(dtwax_results, python_results):
     else:
         print("\033[91mTest failed.\033[0m")  # prints in red
     return np.all(comparisons)
+
 
 def compare_scores(dtwax_scores, python_scores):
     print("Analyzing results (just the scores)")
@@ -249,9 +273,11 @@ def compare_scores(dtwax_scores, python_scores):
 
     return len(mismatches) == 0
 
-def compare_score(score_a, score_b, tolerance = 1e-3):
+
+def compare_score(score_a, score_b, tolerance=1e-3):
     return math.isclose(score_a, score_b, abs_tol=tolerance)
-    
+
+
 def compare_matrix(matrix_a, matrix_b, tolerance=1e-3):
     mismatched_indices = [
         (i, j)
@@ -265,8 +291,11 @@ def compare_matrix(matrix_a, matrix_b, tolerance=1e-3):
     # else:
     #     print("All values match within tolerance.")
     x, y = len(matrix_a), len(matrix_a[0])
-    print(f"Found {len(mismatched_indices)}/{x*y} ({len(mismatched_indices) / (x*y):.2%}) elements didn't match")
+    print(
+        f"Found {len(mismatched_indices)}/{x * y} ({len(mismatched_indices) / (x * y):.2%}) elements didn't match"
+    )
     return len(mismatched_indices) == 0
+
 
 def compare_score_and_matrix(a, b):
     score_a, matrices_a = a
@@ -277,17 +306,17 @@ def compare_score_and_matrix(a, b):
     print("$$$")
     scores_match = compare_score(score_a, score_b)
     print(f"score {score_a} and score {score_b} match: {scores_match}")
-    costs_match = compare_matrix(matrices_a[:,:,0], matrices_b[:,:,0])
-    costs_left_match = compare_matrix(matrices_a[:,:,1], matrices_b[:,:,1])
-    costs_top_match = compare_matrix(matrices_a[:,:,2], matrices_b[:,:,2])
-    costs_diag_match = compare_matrix(matrices_a[:,:,3], matrices_b[:,:,3])
+    costs_match = compare_matrix(matrices_a[:, :, 0], matrices_b[:, :, 0])
+    costs_left_match = compare_matrix(matrices_a[:, :, 1], matrices_b[:, :, 1])
+    costs_top_match = compare_matrix(matrices_a[:, :, 2], matrices_b[:, :, 2])
+    costs_diag_match = compare_matrix(matrices_a[:, :, 3], matrices_b[:, :, 3])
     # matrices_match = np.all([compare_matrix(a, b) for a, b in zip(matrices_a, matrices_b)])
     matrices_match = costs_match and costs_left_match and costs_top_match and costs_diag_match
     print(f"matrices match: {matrices_match}")
-    
+
     # for i in range(4):
     #     print(matrices_a[:16, :16, i])
-    
+
     return scores_match and matrices_match
 
 
@@ -302,11 +331,11 @@ def compare_score_and_matrix(a, b):
 #     file_path = os.path.join(SCRIPT_DIR, f"{directory}/matrices.p")
 #     with open(file_path, "wb") as f:
 #         pickle.dump((dtwax_matrices, python_matrices), f)
-        
+
 #     # Save the figure
 #     title = f"python:{python_score}, dtwax={dtwax_score}"
 #     save_diffs_plot(dtwax_matrices, python_matrices, f"{directory}/diffs.png", title)
-    
+
 # def save_diffs_plot(dtwax_matrices, python_matrices, file_path='cost_matrices_diff.png', plot_title="Matrix differences"):
 #     diffs = [x == y for x, y in zip(dtwax_matrices, python_matrices)]
 #     titles = ["Costs", "Costs left", "Costs top", "Costs diag"]

@@ -1,10 +1,10 @@
-HIPCC = hipcc
-CXXFLAGS= -fopenmp -fno-omit-frame-pointer -march=native -I$(ROCM_INC)/miopen -I$(ROCM_LIB)/llvm/include
-# OpenMP libraries are found in the llvm directory (not standard ROCM_LIB)
-LDFLAGS = -Wl,-rpath=$(ROCM_LIB)/llvm/lib
-LIBS = -lz -lMIOpen -L$(ROCM_LIB) -L$(ROCM_LIB)/llvm/lib -lomp
+# The HIP compiler driver. Override to use a specific install: make HIPCC=/opt/rocm/bin/hipcc
+HIPCC ?= hipcc
+# The GPU architecture to generate kernel code for. gfx90a is the AMD MI200 series.
+OFFLOAD_ARCH ?= gfx90a
 
-HIPCFLAGS = -O2 -Wall --offload-arch=gfx90a
+CXXFLAGS = -fno-omit-frame-pointer -march=native
+HIPCFLAGS = -O2 -Wall --offload-arch=$(OFFLOAD_ARCH)
 
 # To avoid the warnings about ignoring the return value of functions declared with 'nodiscard' (want the return values checked)
 # CXXFLAGS += -Wno-unused-result
@@ -12,14 +12,22 @@ HIPCFLAGS = -O2 -Wall --offload-arch=gfx90a
 CXXFLAGS += -Wno-unused-parameter
 
 MAIN_FILE = main.cpp
+# main.cpp is the only translation unit and it includes every file under include/
+# (DTW.hpp includes DTW.cpp), so a change to any of them must trigger a rebuild.
+# This also picks up data_dims.hpp, which build/build_DTWax_v2.sh generates.
+INCLUDED_FILES = $(wildcard include/*.hpp include/*.cpp)
+
+.PHONY: all debug format clean
 
 all: main
 
-main: $(MAIN_FILE)
-	$(HIPCC) $(HIPCFLAGS) $(CXXFLAGS) $(LIBS) $(LDFLAGS) $(MAIN_FILE) -o main
+debug: main_debug
 
-debug: 
-	$(HIPCC) $(HIPCFLAGS) -DHIP_DEBUG -Wextra -Werror -g -O0 $(CXXFLAGS) -v $(LIBS) $(LDFLAGS) $(MAIN_FILE) -o main_debug
+main: $(MAIN_FILE) $(INCLUDED_FILES)
+	$(HIPCC) $(HIPCFLAGS) $(CXXFLAGS) $(MAIN_FILE) -o main
+
+main_debug: $(MAIN_FILE) $(INCLUDED_FILES)
+	$(HIPCC) $(HIPCFLAGS) -DHIP_DEBUG -Wextra -Werror -g -O0 $(CXXFLAGS) -v $(MAIN_FILE) -o main_debug
 
 format:
 	clang-format -i *.cpp include/*.hpp include/*.cpp

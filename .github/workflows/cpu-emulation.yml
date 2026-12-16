@@ -1,0 +1,31 @@
+# Runs the DTW kernel on the CPU warp emulator (no GPU needed) and compares it
+# with a reference implementation. See cpu_emulation/README.md.
+name: CPU emulation tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-emulation:
+    # Run once per change: on the push, and on pull requests only when they
+    # come from another repository (whose pushes do not run here).
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    name: ${{ matrix.compiler }}${{ matrix.sanitize == 1 && ', AddressSanitizer + UBSan' || '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [g++, clang++]
+        sanitize: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show compiler version
+        run: ${{ matrix.compiler }} --version
+
+      - name: Build and run all CPU emulation tests
+        working-directory: cpu_emulation
+        run: make -j"$(nproc)" check CXX=${{ matrix.compiler }} SANITIZE=${{ matrix.sanitize }}

@@ -20,11 +20,6 @@ data_dims_template_source := $(repository_root)/build/build_DTWax_v2.sh
 ifeq ($(SANITIZE),1)
 build_directory := build/sanitized
 sanitizer_flags := -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
-# For the kernel source only: the sanitizer's array-index check would abort at
-# the kernel's known read past the end of penalty_last_col. The emulator
-# reports that read itself (and never carries it out), and expected_failures.txt
-# tracks it. Remove this flag once that entry is gone.
-kernel_sanitizer_flags := -fno-sanitize=bounds
 # AddressSanitizer's stack-use-after-return check (on by default on Linux)
 # gives every stack a large shadow "fake stack". The emulator creates 64 fresh
 # stacks for every block of every launch, which made the tests many times
@@ -34,7 +29,6 @@ export ASAN_OPTIONS
 else
 build_directory := build/plain
 sanitizer_flags :=
-kernel_sanitizer_flags :=
 endif
 
 # -ffp-contract=off: the compiler must not merge a multiplication and an
@@ -64,7 +58,7 @@ endif
 common_flags += $(WARNING_FLAGS)
 
 # Extra flags for kernel_under_test.cpp, the one file that includes the kernel source.
-kernel_flags := $(kernel_warning_relaxations) $(kernel_sanitizer_flags) -Ifake_hip_include
+kernel_flags := $(kernel_warning_relaxations) -Ifake_hip_include
 
 # ---------------------------------------------------------------------------
 # Test shapes. Each is segment_size:query_batch_size:reference_tiles:query_batches:reads, giving

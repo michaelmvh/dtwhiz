@@ -55,13 +55,19 @@ using namespace FullDTW;
 // They are all compile-time constants, so a build with impossible dimensions fails
 // (build/build_DTWax_v2.sh reports it) instead of producing a binary that can only refuse to run.
 // The compiler prints the offending values next to the message.
-// MQ: There are other ones I should be checking here, but I haven't teased them apart yet
+// These are all the constraints that the kernel (dtw_kernel.hpp) puts on the dimensions;
+// the comment on each function in data_dimension_checks.hpp says which code needs it.
+// Two more things the kernel needs cannot be checked at compile time: WARP_SIZE must be
+// the warp size of the device the program runs on, and, when the reference has more
+// than one tile, a block needs QUERY_BATCH_SIZE floats of shared memory.
+static_assert(warpSizeIsPowerOfTwo(WARP_SIZE),
+              "WARP_SIZE is not a power of two. The kernel finds every WARP_SIZE-th wave with a bit mask");
 static_assert(queryBatchSizeIsNoLargerThanQueryLength(QUERY_LEN, QUERY_BATCH_SIZE),
               "The QUERY_BATCH_SIZE must be no larger than QUERY_LEN");
 static_assert(queryLengthIsWholeNumberOfQueryBatches(QUERY_LEN, QUERY_BATCH_SIZE),
               "QUERY_LEN does not divide evenly into batches of QUERY_BATCH_SIZE");
 static_assert(queryBatchSizeIsWholeNumberOfWarps(QUERY_BATCH_SIZE, WARP_SIZE),
-              "QUERY_BATCH_SIZE is not a multiple of WARP_SIZE. The kernel loads query values WARP_SIZE at a time and would read past the end of the query buffer");
+              "QUERY_BATCH_SIZE is not a multiple of WARP_SIZE. The kernel loads query values WARP_SIZE at a time and would read past the end of a query batch");
 static_assert(referenceHoldsAtLeastOneTile(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
               "REF_TILE_COUNT <= 0: REF_LEN is smaller than one tile of REF_TILE_SIZE = SEGMENT_SIZE * WARP_SIZE values. Check REF_LEN and SEGMENT_SIZE");
 static_assert(referenceLengthIsWholeNumberOfTiles(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
@@ -78,7 +84,8 @@ constexpr size_t warp_size = WARP_SIZE;
 // One kernel launch on one stream handles up to this many reads, one GPU block each.
 constexpr size_t reads_per_stream = BLOCK_NUM;
 constexpr size_t stream_count = STREAM_NUM;
-// The number of values in all queries together, without the padding after them.
+// The number of values in all queries together. The query buffers hold exactly the
+// queries: the kernel never reads past the last value of a query batch.
 constexpr size_t query_value_count = number_of_reads * query_length;
 #ifdef HIP_DEBUG
 // The debug output holds one float4 for every cell of every read's DTW matrix.
@@ -112,7 +119,6 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   value_t *device_query[STREAM_NUM];    // One device_query per stream
   value_t *device_dist[STREAM_NUM];     // One device_dist (distance results) per stream
   value_t *device_last_row[STREAM_NUM]; // Last row of sub-matrix (one per stream)
-// MQ Debugging
 #ifdef HIP_DEBUG
   float4 *host_debug_data; // On the host side
   float4 *d_debug_data[STREAM_NUM];
@@ -125,7 +131,7 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   // On the host:
   ASSERT(hipHostMalloc(&host_ref, sizeof(value_t) * reference_length));
   ASSERT(hipHostMalloc(&temp_host_ref, sizeof(value_t) * reference_length));
-  ASSERT(hipHostMalloc(&host_query, sizeof(value_t) * (query_value_count + warp_size)));
+  ASSERT(hipHostMalloc(&host_query, sizeof(value_t) * query_value_count));
   ASSERT(hipHostMalloc(&host_dist, sizeof(value_t) * number_of_reads));
 #ifdef HIP_DEBUG
   ASSERT(hipHostMalloc(&host_debug_data, sizeof(float4) * matrix_cells_per_read * number_of_reads));
@@ -134,12 +140,11 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   ASSERT(hipMalloc(&device_ref, sizeof(value_t) * reference_length));
   for (size_t stream_id = 0; stream_id < stream_count; stream_id++)
   {
-    ASSERT(hipMalloc(&device_query[stream_id], (sizeof(value_t) * (reads_per_stream * query_length + warp_size))));
+    ASSERT(hipMalloc(&device_query[stream_id], (sizeof(value_t) * (reads_per_stream * query_length))));
     ASSERT(hipMalloc(&device_dist[stream_id], (sizeof(value_t) * reads_per_stream)));
     ASSERT(hipMalloc(&device_last_row[stream_id], (sizeof(value_t) * (reference_length * reads_per_stream))));
     // Create the stream (saving into global variable 'stream_var')
     ASSERT(hipStreamCreate(&stream_var[stream_id]));
-// MQ Debugging
 #ifdef HIP_DEBUG
     // A whole DTW matrix per read is large (16 bytes per cell), so each stream's debug buffer
     // only has room for the most reads that the stream is ever given in one batch,
@@ -188,13 +193,6 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
     std::cout << std::endl;
   }
 #endif
-  // Pad the remaining WARP_SIZE elements with zeros
-  // MQ: Suuuuper not sure why we do this
-  for (size_t i = 0; i < warp_size; i++)
-  {
-    host_query[query_value_count + i] = 0.0f;
-  }
-
   // Rearrange the reference values for memory coalescing on the device
   // (optimization). Each WARP_SIZE length chunk of host_ref is populated
   // with values collected by taking strides of length SEGMENT_SIZE.
@@ -260,14 +258,13 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
       ASSERT(hipMemcpyAsync(
           device_query[stream_id],
           &host_query[first_query_value_index],
-          (sizeof(value_t) * (query_length * workload.read_count + warp_size)),
+          (sizeof(value_t) * (query_length * workload.read_count)),
           hipMemcpyHostToDevice, stream_var[stream_id]));
 
       // Launch the kernel
       distances<value_t>(device_ref, device_query[stream_id],
                          device_dist[stream_id], workload.read_count,
                          stream_var[stream_id], device_last_row[stream_id]
-// MQ Debugging
 #ifdef HIP_DEBUG
                          ,
                          d_debug_data[stream_id]
@@ -294,7 +291,6 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
           (sizeof(float4) * matrix_cells_per_read * workload.read_count),
           hipMemcpyDeviceToHost,
           stream_var[stream_id]));
-      // 0));
 #endif
     }
   }
@@ -319,16 +315,6 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   TIMERSTOP(print_results)
 
 #ifdef HIP_DEBUG
-  // for (int j = 0; j < NUM_READS; j++)
-  // {
-  //   std::string filename = "./debug_output/debug_matrices_" + std::to_string(REF_LEN) + "_" + std::to_string(QUERY_LEN) + "_" + std::to_string(j) + ".bin";
-  //   std::ofstream file(filename, std::ios::binary);
-
-  //   // Write the appropriate data from host_debug_data[j * REF_LEN * QUERY_LEN] to the file
-  //   int start_index = j * REF_LEN * QUERY_LEN;
-  //   file.write(reinterpret_cast<char*>(&host_debug_data[start_index]), sizeof(float4) * REF_LEN * QUERY_LEN);
-  //   file.close();
-  // }
   std::string filename = "./debug_output/debug_matrices_" + std::to_string(getpid()) + ".bin";
   printf("Writing debug data to %s\n", filename.c_str());
   std::ofstream file(filename, std::ios::binary);

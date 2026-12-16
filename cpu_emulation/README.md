@@ -37,7 +37,7 @@ with Apple clang on arm64 macOS and with g++ and clang++ on x86-64 Ubuntu
 | `emulator/tracked_float.*` | `TrackedFloat`: a float that knows whether it is initialised and reports every access. |
 | `emulator/memory_checker.*` | Bounds, data-race and cross-block checks on device memory. |
 | `harness/kernel_under_test.cpp` | The one file that includes the kernel. Compiled once per shape and build variant. |
-| `harness/emulated_kernel_run.*` | The host side of a launch: device buffers, the reference rearrangement (shared with `src/main.cpp`), query padding. |
+| `harness/emulated_kernel_run.*` | The host side of a launch: device buffers, the reference rearrangement (shared with `src/main.cpp`). |
 | `harness/float_bits.hpp` | Bit-for-bit comparison of two floats. |
 | `harness/reference_dtw.*` | The reference: full-matrix DTW, one cell at a time. |
 | `harness/test_signals.*` | The data sets. |
@@ -111,11 +111,13 @@ block, as it is on a GPU, and checks its bounds like any other buffer.
 same headers from `src/include/`: the reordering of the reference per tile
 (`reference_rearrangement.hpp`) and the checks on the data dimensions
 (`data_dimension_checks.hpp`). Copied from it, with comments saying so,
-because main.cpp has them inline between HIP calls: padding the query buffer
-with `WARP_SIZE` zeros, and the buffer sizes, with `dist` and
-`device_last_row` starting uninitialised. The sizes are main.cpp's with the
-number of reads per stream replaced by the number of reads in the launch,
-which makes the bounds as tight as the kernel is entitled to.
+because main.cpp has them inline between HIP calls: the buffer sizes, with
+`dist` and `device_last_row` starting uninitialised. The sizes are main.cpp's
+with the number of reads per stream replaced by the number of reads in the
+launch, which makes the bounds as tight as the kernel is entitled to. In
+particular the query buffer ends with the last value of the last read (the
+driver used to add `WARP_SIZE` zeros of padding, because the kernel used to
+read that far past the end), so a read past the queries is reported.
 
 **Sizes.** The kernel's sizes are macros in a generated `data_dims.hpp`, so
 each shape is a separate compilation. `generate_data_dims.sh` takes the
@@ -182,15 +184,12 @@ comment explaining it. The list is strict in both directions: an unlisted
 issue fails the run, and so does a listed issue that no longer occurs. When
 you fix the kernel, the run tells you which entries to delete.
 
-At the time of writing the list has three groups (details in the file):
-
-1. Every shape with more than one reference tile: thread 0 reads
-   `penalty_last_col[wave]` up to 64 elements past the end. The values are not
-   used.
-2. Every shape with at least 3 reference tiles and 2 query batches: thread 0
-   reads `dist[block_id]` and thread 63 writes it in the same step.
-3. The tests in which that race changes an output. In ascending thread order
-   every test matches the reference exactly.
+At the time of writing the list is empty: every test passes under all three
+schedules without any issue. It used to hold a read past the end of
+`penalty_last_col` (every shape with more than one reference tile) and a data
+race on `dist[block_id]` that made the outputs depend on the thread order
+(shapes with at least 3 reference tiles and 2 query batches). Both are fixed
+in the kernel; the git history of the file has the details.
 
 ## Limits: what this does not tell you about a real GPU
 
@@ -199,9 +198,6 @@ At the time of writing the list has three groups (details in the file):
   thread after another. For a kernel without data races the two are the same.
   For a kernel with one, the emulator proves the race and shows that results
   can differ, but it cannot say which result a particular GPU produces.
-  (For the `dist` race: executing statement by statement puts thread 0's read
-  before thread 63's write, which is what the ascending schedule does, and
-  that schedule matches the reference.)
 * **Only shuffles synchronise.** There is no `__syncthreads`, no atomics, no
   ballot / vote functions, no shuffle `width` other than the whole warp. A
   kernel that uses them will not compile or will be reported as unsupported.
@@ -265,7 +261,6 @@ What remains relaxed:
 | --- | --- | --- |
 | `-Wno-unknown-pragmas` (g++ only) | `Makefile`, for `kernel_under_test.cpp` | The kernel uses `#pragma unroll`, which clang (and so `hipcc`) knows and g++ does not. |
 | `-Wfloat-equal` ignored for two functions | pragma in `emulator/tracked_float.cpp` | `operator==` and `operator!=` of `TrackedFloat` are the kernel's float comparisons, so they must compare floats. |
-| `-fno-sanitize=bounds` | `Makefile`, sanitizer builds of `kernel_under_test.cpp` only | UBSan would abort at the known read past the end of `penalty_last_col`, which the emulator reports itself. Remove together with that expected failure. |
 | `ASAN_OPTIONS=detect_stack_use_after_return=0` | `Makefile`, sanitizer runs | Not a relaxation for the kernel but for speed: that check gives each of the emulator's many short-lived stacks a large shadow stack. |
 
 ## Adding a shape, or reading a failure

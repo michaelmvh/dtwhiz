@@ -49,10 +49,12 @@
 //   * The corner between four rectangles: the diagonal of thread 0's first cell, in a
 //     tile that is not the first and a batch that is not the first, is the bottom-right
 //     cell of the rectangle above and to the left. By then that tile has overwritten its
-//     part of device_last_row, so the value is set aside earlier, in dist[block_id].
+//     part of device_last_row. So when a tile loads its row "above", the last thread
+//     holds that corner value for the tile to the right, and hands it to thread 0 with
+//     one __shfl_down across the whole warp (corner_diagonal_for_next_tile).
 //
 // The result is the bottom-right cell of the whole matrix: the last thread's
-// penalty_here[SEGMENT_SIZE - 1] after the last rectangle. It is written to dist[block_id].
+// penalty_here[SEGMENT_SIZE - 1] after the last rectangle. It is written to dist[read_index].
 #ifndef DTW_KERNEL_HPP
 #define DTW_KERNEL_HPP
 
@@ -61,9 +63,19 @@
 #include "common.hpp"
 #include "datatypes.hpp"
 #include "data_dims.hpp"
+#include "data_dimension_checks.hpp"
+#include "device_buffer_layout.hpp"
 
 namespace FullDTW
 {
+  // Two properties of the data dimensions that the code below relies on directly.
+  // (main.cpp checks these and the other dimensions with messages for the user.)
+  // "Every WARP_SIZE-th wave" is found with the bit mask WARP_SIZE_MINUS_ONE:
+  static_assert(warpSizeIsPowerOfTwo(WARP_SIZE), "WARP_SIZE must be a power of two");
+  // The kernel loads query values, and stores the last column of a tile, WARP_SIZE rows
+  // at a time, and has no code for a query batch that ends in a partial group:
+  static_assert(queryBatchSizeIsWholeNumberOfWarps(QUERY_BATCH_SIZE, WARP_SIZE),
+                "QUERY_BATCH_SIZE must be a multiple of WARP_SIZE");
 
   // The accumulated cost of one cell of the DTW matrix:
   //   (reference_value - query_value)^2 + the cheapest of the cells it can be reached from.
@@ -95,14 +107,16 @@ namespace FullDTW
 #ifdef HIP_DEBUG
   // HIP_DEBUG builds only. Stores one cell of a read's DTW matrix for the host to write to
   // a file: the cell's cost and the three costs it was computed from, as the float4
-  // (cost, left, above, diagonal). debug_data holds REF_LEN * QUERY_LEN cells per read,
-  // row after row; a row is a query index and a column is a reference index.
+  // (cost, left, above, diagonal). debug_matrix_of_this_read points to this read's
+  // REF_LEN * QUERY_LEN cells, stored row after row; a row is a query index and a column
+  // is a reference index. Neither is ever negative; the cell index is computed in size_t
+  // because a matrix can have more cells than an int can count.
   template <typename val_t>
   __device__ __forceinline__ void
-  record_matrix_cell_for_debugging(float4 *debug_data, int block_id, int row, int column,
+  record_matrix_cell_for_debugging(float4 *debug_matrix_of_this_read, int row, int column,
                                    const val_t &cost, const val_t &cost_left, const val_t &cost_above, const val_t &cost_diagonal)
   {
-    debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(cost, cost_left, cost_above, cost_diagonal);
+    debug_matrix_of_this_read[indexOfMatrixCell(static_cast<std::size_t>(row), static_cast<std::size_t>(column), REF_LEN)] = make_float4(cost, cost_left, cost_above, cost_diagonal);
   }
 #endif
 
@@ -124,7 +138,7 @@ namespace FullDTW
                   val_t (&penalty_temp)[2], [[maybe_unused]] int query_batch
 #ifdef HIP_DEBUG
                   ,
-                  int wave, int thread_id, int block_id, int ref_tile, float4 *debug_data
+                  int wave, int thread_id, int ref_tile, float4 *debug_matrix_of_this_read
 #endif
   )
   {
@@ -143,7 +157,7 @@ namespace FullDTW
     penalty_here[0] = cost_of_matrix_cell(query_val, ref[0], penalty_left,
                                           penalty_here[0], penalty_diag);
 #ifdef HIP_DEBUG
-    record_matrix_cell_for_debugging(debug_data, block_id, row, first_column, penalty_here[0], penalty_left, penalty_top, penalty_diag);
+    record_matrix_cell_for_debugging(debug_matrix_of_this_read, row, first_column, penalty_here[0], penalty_left, penalty_top, penalty_diag);
 #endif
 
 #if ((SEGMENT_SIZE % 2) == 0)
@@ -162,7 +176,7 @@ namespace FullDTW
           cost_of_matrix_cell(query_val, ref[i], penalty_here[i - 1],
                               penalty_here[i], penalty_temp[0]);
 #ifdef HIP_DEBUG
-      record_matrix_cell_for_debugging(debug_data, block_id, row, first_column + i, penalty_here[i], penalty_here[i - 1], penalty_top, penalty_temp[0]);
+      record_matrix_cell_for_debugging(debug_matrix_of_this_read, row, first_column + i, penalty_here[i], penalty_here[i - 1], penalty_top, penalty_temp[0]);
 #endif
 
       penalty_temp[0] = penalty_here[i + 1];
@@ -173,7 +187,7 @@ namespace FullDTW
           cost_of_matrix_cell(query_val, ref[i + 1], penalty_here[i],
                               penalty_here[i + 1], penalty_temp[1]);
 #ifdef HIP_DEBUG
-      record_matrix_cell_for_debugging(debug_data, block_id, row, first_column + i + 1, penalty_here[i + 1], penalty_here[i], penalty_top, penalty_temp[1]);
+      record_matrix_cell_for_debugging(debug_matrix_of_this_read, row, first_column + i + 1, penalty_here[i + 1], penalty_here[i], penalty_top, penalty_temp[1]);
 #endif
     }
 #if ((SEGMENT_SIZE > 1) && ((SEGMENT_SIZE % 2) == 0))
@@ -184,24 +198,34 @@ namespace FullDTW
         cost_of_matrix_cell(query_val, ref[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2],
                             penalty_here[SEGMENT_SIZE - 1], penalty_temp[0]);
 #ifdef HIP_DEBUG
-    record_matrix_cell_for_debugging(debug_data, block_id, row, first_column + SEGMENT_SIZE - 1, penalty_here[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2], penalty_top, penalty_temp[0]);
+    record_matrix_cell_for_debugging(debug_matrix_of_this_read, row, first_column + SEGMENT_SIZE - 1, penalty_here[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2], penalty_top, penalty_temp[0]);
 #endif
 #endif
   }
 
   template <typename val_t>
   __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
-                      // device_last_row is only used when QUERY_BATCH_COUNT > 1
-                      [[maybe_unused]] val_t *device_last_row
+                      val_t *device_last_row
 #ifdef HIP_DEBUG
                       ,
                       float4 *debug_data
 #endif
   )
   {
-    // Indexing variables
-    const int block_id = static_cast<int>(blockIdx.x);
+    // One block per read, and one warp per block.
+    const auto read_index = static_cast<std::size_t>(blockIdx.x);
     const int thread_id = static_cast<int>(threadIdx.x);
+
+    // This read's part of each buffer that holds something for every read. The offsets
+    // are computed once, in size_t (see device_buffer_layout.hpp). All later indices are
+    // relative to these pointers and smaller than QUERY_LEN + WARP_SIZE or REF_LEN, so
+    // they fit an int.
+    const val_t *const query_of_this_read = query + indexOfFirstValueOfRead(read_index, QUERY_LEN);
+    // Not used when there is a single query batch and a single reference tile
+    [[maybe_unused]] val_t *const last_row_of_this_read = device_last_row + indexOfFirstValueOfRead(read_index, REF_LEN);
+#ifdef HIP_DEBUG
+    float4 *const debug_matrix_of_this_read = debug_data + indexOfFirstValueOfRead(read_index, matrixCellCountOfOneRead(REF_LEN, QUERY_LEN));
+#endif
 
     // Penalties
     val_t penalty_temp[2];
@@ -216,6 +240,12 @@ namespace FullDTW
     // TWICE_WARP_SIZE_MINUS_ONE on, and by then every thread holds a real penalty
     // that was shuffled down from the last thread.
     val_t last_col_penalty_shuffled = INFINITY;
+    // Only meaningful on thread 0, in query batches after the first: the bottom-right cell
+    // of the rectangle above the tile that was started last. That is the diagonal of the
+    // first cell of the tile to its right (see "The corner" at the top of this file).
+    // Initialized only so that no indeterminate value is ever copied; in the first query
+    // batch it is not used.
+    val_t corner_diagonal_for_next_tile = INFINITY;
 #endif
 
 #pragma unroll
@@ -230,7 +260,7 @@ namespace FullDTW
       }
       val_t query_val = INFINITY;
       val_t new_query_val =
-          query[(block_id * QUERY_LEN) + (query_batch * QUERY_BATCH_SIZE) + thread_id];
+          query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + thread_id];
 
 #pragma unroll
       for (int i = 0; i < SEGMENT_SIZE; i++)
@@ -248,16 +278,17 @@ namespace FullDTW
         for (int i = 0; i < SEGMENT_SIZE; i++)
         {
           penalty_here[i] =
-              device_last_row[block_id * REF_LEN + thread_id + i * WARP_SIZE];
+              last_row_of_this_read[thread_id + i * WARP_SIZE];
         }
         penalty_diag = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
-        if (thread_id == WARP_SIZE_MINUS_ONE)
-        {
-          // When on query_batch > 0, we penalty_here is the last row of the submatrix above this one
-          // The last element of this row will be the penalty_diag for the initial cell in the next submatrix
-          // We save this value into dist for the next submatrix (we will overwrite last_row with our own values)
-          dist[block_id] = penalty_here[SEGMENT_SIZE - 1];
-        }
+#if REF_TILE_COUNT > 1
+        // penalty_here is now the last row of the rectangle above this one. The last thread's
+        // last value is the diagonal of the first cell of the next tile, which thread 0
+        // computes. It has to be handed over now, because this tile overwrites its part of
+        // device_last_row before the next tile starts. A shuffle down by WARP_SIZE - 1 gives
+        // thread 0 the last thread's value; every other thread keeps its own, unused.
+        corner_diagonal_for_next_tile = __shfl_down(penalty_here[SEGMENT_SIZE - 1], WARP_SIZE_MINUS_ONE);
+#endif
       }
 #endif
 
@@ -288,7 +319,7 @@ namespace FullDTW
                                  penalty_temp, query_batch
 #ifdef HIP_DEBUG
                                  ,
-                                 wave, thread_id, block_id, 0, debug_data
+                                 wave, thread_id, 0, debug_matrix_of_this_read
 #endif
           );
           penalty_diag = penalty_left;
@@ -296,16 +327,20 @@ namespace FullDTW
 
         // ~~~~ Update variables for next wave ~~~~
         query_val = __shfl_up(query_val, 1);
-        // penalty_diag = penalty_left;
         penalty_left = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
 
-        // ~~~~ Special case updates ~~~~
-        // When wave is a multiple of WARP_SIZE (WARP_SIZE, 2*WARP_SIZE, ...)
-        // we've processed through all the query values originally loaded into new_query_val
-        // so we need to load the next set of query values.
-        if ((wave & WARP_SIZE_MINUS_ONE) == 0)
+        // Every WARP_SIZE waves thread 0 has used up the WARP_SIZE query values that were
+        // loaded into new_query_val (one per thread), so the next WARP_SIZE values of this
+        // batch are loaded: thread t gets the value of row wave + t, and thread 0 uses row
+        // `wave` on the next wave.
+        // Special case: on wave QUERY_BATCH_SIZE the batch has no row left, so nothing is
+        // loaded. A load here would fetch the WARP_SIZE values after the batch: the next
+        // batch, the next read or, for the last read, memory past the end of the query
+        // buffer. new_query_val then keeps stale values. They reach thread 0 only after its
+        // last row, and a thread never uses a query value for a row that does not exist.
+        if (((wave & WARP_SIZE_MINUS_ONE) == 0) && (wave < QUERY_BATCH_SIZE))
         {
-          new_query_val = query[(block_id * QUERY_LEN) + (query_batch * QUERY_BATCH_SIZE) + wave + thread_id];
+          new_query_val = query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + wave + thread_id];
         }
 
         if (thread_id == 0)
@@ -316,24 +351,27 @@ namespace FullDTW
         new_query_val = __shfl_down(new_query_val, 1);
 
 #if REF_TILE_COUNT > 1
-        // Get the last column penalty from thread_id+1
+        // Save this tile's last column for the tile to the right. The last thread computes
+        // one row of that column per wave: row wave - WARP_SIZE on wave `wave`. Instead of
+        // that one thread storing one value every wave, the values travel down the warp,
+        // one thread per wave: every thread takes the value of the thread above it, and
+        // the last thread puts in the value it has just computed. After wave w, thread t
+        // therefore holds the last column's value of row w - (2 * WARP_SIZE - 1) + t.
         last_col_penalty_shuffled = __shfl_down(last_col_penalty_shuffled, 1);
-        // If this is the last thread in the warp, use penalty_here[SEGMENT_SIZE - 1] instead
         if (thread_id == WARP_SIZE_MINUS_ONE)
         {
           last_col_penalty_shuffled = penalty_here[SEGMENT_SIZE - 1];
         }
 
-        // If this wave is >= 2*warp-1, and is a multiple of WARP_SIZE_MINUS_ONE
+        // Every WARP_SIZE waves, starting with wave 2 * WARP_SIZE - 1, the warp so holds
+        // WARP_SIZE consecutive rows that are not stored yet (rows w - (2 * WARP_SIZE - 1)
+        // onwards) and stores them with one coalesced write. The last wave, NUM_WAVES =
+        // QUERY_BATCH_SIZE + WARP_SIZE - 1, is such a wave and stores the last WARP_SIZE rows,
+        // because QUERY_BATCH_SIZE is a multiple of WARP_SIZE (static_assert above).
         if ((wave >= TWICE_WARP_SIZE_MINUS_ONE) && ((wave & WARP_SIZE_MINUS_ONE) == WARP_SIZE_MINUS_ONE))
         {
           penalty_last_col[(wave - TWICE_WARP_SIZE_MINUS_ONE) + thread_id] = last_col_penalty_shuffled;
         }
-        else if ((wave >= NUM_WAVES_BY_WARP_SIZE) && (thread_id == WARP_SIZE_MINUS_ONE))
-        {
-          penalty_last_col[wave - WARP_SIZE] = penalty_here[SEGMENT_SIZE - 1];
-        }
-
 #endif
       }
 
@@ -341,7 +379,7 @@ namespace FullDTW
 #if QUERY_BATCH_COUNT > 1
       for (int i = 0; i < SEGMENT_SIZE; i++)
       {
-        device_last_row[block_id * REF_LEN + thread_id + i * WARP_SIZE] =
+        last_row_of_this_read[thread_id + i * WARP_SIZE] =
             penalty_here[i];
       }
 #endif
@@ -365,26 +403,24 @@ namespace FullDTW
           for (int i = 0; i < SEGMENT_SIZE; i++)
           {
             penalty_here[i] =
-                device_last_row[block_id * REF_LEN + ref_tile * REF_TILE_SIZE +
-                                thread_id + i * WARP_SIZE];
+                last_row_of_this_read[ref_tile * REF_TILE_SIZE +
+                                      thread_id + i * WARP_SIZE];
           }
           penalty_diag = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
-          // MQ: Attempt and getting the correct diag element
+          // Thread 0's diagonal comes from the previous tile: the corner value that tile
+          // handed over when it loaded its own row above.
           if (thread_id == 0)
           {
-            penalty_diag = dist[block_id];
-            // MQ: INTENTIONALLY BREAKING THIS FOR PRODUCING DEBUG PLOTS
-            // penalty_diag = INFINITY;
+            penalty_diag = corner_diagonal_for_next_tile;
           }
-          if (thread_id == WARP_SIZE_MINUS_ONE)
-          {
-            dist[block_id] = penalty_here[SEGMENT_SIZE - 1];
-          }
+          // Now hand this tile's corner value to thread 0 for the next tile, as the first
+          // tile does. Thread 0 has just used the old value, so it may be replaced.
+          corner_diagonal_for_next_tile = __shfl_down(penalty_here[SEGMENT_SIZE - 1], WARP_SIZE_MINUS_ONE);
         }
 
         // Load next WARP_SIZE query values from memory into new_query_val buffer
         query_val = INFINITY;
-        new_query_val = query[(block_id * QUERY_LEN) + (query_batch * QUERY_BATCH_SIZE) + thread_id];
+        new_query_val = query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + thread_id];
 
         // Initialize first thread's chunk
         if (thread_id == 0)
@@ -407,19 +443,17 @@ namespace FullDTW
                 penalty_here, penalty_diag, penalty_temp, query_batch
 #ifdef HIP_DEBUG
                 ,
-                wave, thread_id, block_id, ref_tile, debug_data
+                wave, thread_id, ref_tile, debug_matrix_of_this_read
 #endif
             );
             penalty_diag = penalty_left;
           }
 
-          // new_query_val buffer is empty, reload
-          // If wave is a multiple of WARP_SIZE
-          // MQ: I don't know why it needs to load a new 'new_query_val' here...
-          // MQ: Also, this goes beyond the length of the query...?
-          if ((wave & WARP_SIZE_MINUS_ONE) == 0)
+          // Load the next WARP_SIZE query values of this batch, if it has any left
+          // (explained at the same place in the first tile's loop above).
+          if (((wave & WARP_SIZE_MINUS_ONE) == 0) && (wave < QUERY_BATCH_SIZE))
           {
-            new_query_val = query[(block_id * QUERY_LEN) + wave + thread_id + (query_batch * QUERY_BATCH_SIZE)];
+            new_query_val = query_of_this_read[wave + thread_id + (query_batch * QUERY_BATCH_SIZE)];
           }
 
           // Pass next query_value to each thread
@@ -429,27 +463,31 @@ namespace FullDTW
             query_val = new_query_val;
           }
 
-          // MQ: I'm not sure what's happening here
+          // Save this tile's last column for the tile to the right: the values travel down
+          // the warp and are stored WARP_SIZE rows at a time (explained at the same place
+          // in the first tile's loop above).
+          // Special case: this tile also still reads penalty_last_col, which holds the last
+          // column of the tile to its left. The two do not collide: thread 0 reads row
+          // `wave` below, and the rows stored here end at row wave - WARP_SIZE.
           last_col_penalty_shuffled = __shfl_down(last_col_penalty_shuffled, 1);
           if (thread_id == WARP_SIZE_MINUS_ONE)
           {
             last_col_penalty_shuffled = penalty_here[SEGMENT_SIZE - 1];
           }
-          // If this wave is >= 2*warp-1, and is a multiple of WARP_SIZE_MINUS_ONE
           if ((wave >= TWICE_WARP_SIZE_MINUS_ONE) && ((wave & WARP_SIZE_MINUS_ONE) == WARP_SIZE_MINUS_ONE))
           {
             penalty_last_col[(wave - TWICE_WARP_SIZE_MINUS_ONE) + thread_id] = last_col_penalty_shuffled;
           }
-          else if ((wave >= NUM_WAVES_BY_WARP_SIZE) && (thread_id == WARP_SIZE_MINUS_ONE))
-          {
-            // MQ: Changed from (wave - TWICE_WARP_SIZE_MINUS_ONE) to (wave - WARP_SIZE), differing from
-            // the main branch, idk if still correct, but was getting out of bounds errors
-            penalty_last_col[(wave - WARP_SIZE)] = penalty_here[SEGMENT_SIZE - 1];
-          }
 
           new_query_val = __shfl_down(new_query_val, 1);
           penalty_left = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
-          if (thread_id == 0)
+          // Thread 0's left neighbour is the last column of the tile to the left. The row
+          // thread 0 computes on the next wave is row `wave`, and penalty_last_col has
+          // one entry per row.
+          // Special case: on wave QUERY_BATCH_SIZE and later there is no such row (thread 0
+          // has finished the batch), so nothing is read. Thread 0's penalty_left then keeps
+          // what the shuffle left in it, and is not used again in this tile.
+          if (thread_id == 0 && wave < QUERY_BATCH_SIZE)
           {
             penalty_left = penalty_last_col[wave];
           }
@@ -459,8 +497,8 @@ namespace FullDTW
 #if QUERY_BATCH_COUNT > 1
         for (int i = 0; i < SEGMENT_SIZE; i++)
         {
-          device_last_row[block_id * REF_LEN + ref_tile * REF_TILE_SIZE +
-                          thread_id + i * WARP_SIZE] = penalty_here[i];
+          last_row_of_this_read[ref_tile * REF_TILE_SIZE +
+                                thread_id + i * WARP_SIZE] = penalty_here[i];
         }
 #endif
       }
@@ -481,31 +519,27 @@ namespace FullDTW
         for (int i = 0; i < SEGMENT_SIZE; i++)
         {
           penalty_here[i] =
-              // device_last_row[block_id * REF_LEN + REF_LEN - REF_TILE_SIZE +
-              //                 thread_id + i * WARP_SIZE];
-              device_last_row[block_id * REF_LEN + (REF_TILE_COUNT - 1) * REF_TILE_SIZE +
-                              thread_id + i * WARP_SIZE];
+              last_row_of_this_read[(REF_TILE_COUNT - 1) * REF_TILE_SIZE +
+                                    thread_id + i * WARP_SIZE];
         }
         penalty_diag = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
-        // MQ: Attempt at getting the correct diag element
+        // Thread 0's diagonal comes from the previous tile: the corner value that tile
+        // handed over when it loaded its own row above.
         if (thread_id == 0)
         {
-          penalty_diag = dist[block_id];
-          // MQ: INTENTIONALLY BREAKING THIS FOR PRODUCING DEBUG PLOTS
-          // penalty_diag = INFINITY;
+          penalty_diag = corner_diagonal_for_next_tile;
         }
       }
 
       // Load next WARP_SIZE query values from memory into new_query_val buffer
       query_val = INFINITY;
       new_query_val =
-          query[(block_id * QUERY_LEN) + (query_batch * QUERY_BATCH_SIZE) + thread_id];
+          query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + thread_id];
 
       // Initialize first thread's chunk
       if (thread_id == 0)
       {
         query_val = new_query_val;
-        // MQ: INTENTIONALLY BREAKING THIS FOR PRODUCING DEBUG PLOTS
         penalty_left = penalty_last_col[0];
       }
       new_query_val = __shfl_down(new_query_val, 1);
@@ -525,19 +559,18 @@ namespace FullDTW
               penalty_here, penalty_diag, penalty_temp, query_batch
 #ifdef HIP_DEBUG
               ,
-              wave, thread_id, block_id, (REF_TILE_COUNT - 1), debug_data
+              wave, thread_id, (REF_TILE_COUNT - 1), debug_matrix_of_this_read
 #endif
           );
           // only update penalty_diag if you actually participated in the wave
           penalty_diag = penalty_left;
         }
 
-        // If wave is a multiple of WARP_SIZE
-        // MQ: I don't know why it needs to load a new 'new_query_val' here...
-        // MQ: Also, this goes beyond the length of the query...?
-        if ((wave & WARP_SIZE_MINUS_ONE) == 0)
+        // Load the next WARP_SIZE query values of this batch, if it has any left
+        // (explained at the same place in the first tile's loop above).
+        if (((wave & WARP_SIZE_MINUS_ONE) == 0) && (wave < QUERY_BATCH_SIZE))
         {
-          new_query_val = query[(block_id * QUERY_LEN) + wave + thread_id + (query_batch * QUERY_BATCH_SIZE)];
+          new_query_val = query_of_this_read[wave + thread_id + (query_batch * QUERY_BATCH_SIZE)];
         }
 
         // Pass next query_value to each thread
@@ -549,9 +582,14 @@ namespace FullDTW
         new_query_val = __shfl_down(new_query_val, 1);
 
         // Transfer border cell info
-        // penalty_diag = penalty_left;
         penalty_left = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
-        if (thread_id == 0)
+        // Thread 0's left neighbour is the last column of the tile to the left. The row
+        // thread 0 computes on the next wave is row `wave`, and penalty_last_col has
+        // one entry per row.
+        // Special case: on wave QUERY_BATCH_SIZE and later there is no such row (thread 0
+        // has finished the batch), so nothing is read. Thread 0's penalty_left then keeps
+        // what the shuffle left in it, and is not used again in this tile.
+        if (thread_id == 0 && wave < QUERY_BATCH_SIZE)
         {
           penalty_left = penalty_last_col[wave];
         }
@@ -561,25 +599,19 @@ namespace FullDTW
 #if QUERY_BATCH_COUNT > 1
       for (int i = 0; i < SEGMENT_SIZE; i++)
       {
-        device_last_row[block_id * REF_LEN + REF_LEN - REF_TILE_SIZE + thread_id +
-                        i * WARP_SIZE] = penalty_here[i];
+        last_row_of_this_read[(REF_TILE_COUNT - 1) * REF_TILE_SIZE +
+                              thread_id + i * WARP_SIZE] = penalty_here[i];
       }
-
-      // for (int i = 0; i < SEGMENT_SIZE; i++)
-      // {
-      //   device_last_row[block_id * REF_LEN + (REF_TILE_COUNT - 1) * REF_TILE_SIZE +
-      //                   thread_id + i * WARP_SIZE] = penalty_here[i];
-      // }
 #endif
 
 #endif
 
     } // end of the query_batch loop
 
-    // return result
+    // The result: the bottom-right cell of the whole matrix. This is the only access to dist.
     if (thread_id == WARP_SIZE_MINUS_ONE)
     {
-      dist[block_id] = penalty_here[SEGMENT_SIZE - 1];
+      dist[read_index] = penalty_here[SEGMENT_SIZE - 1];
     }
   }
 

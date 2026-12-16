@@ -19,6 +19,7 @@ static_assert(WARP_SIZE == EXPECTED_WARP_SIZE && QUERY_BATCH_SIZE == EXPECTED_QU
 // uses for its own static_asserts.
 #include "data_dimension_checks.hpp"
 
+static_assert(warpSizeIsPowerOfTwo(WARP_SIZE), "WARP_SIZE must be a power of two");
 static_assert(queryBatchSizeIsNoLargerThanQueryLength(QUERY_LEN, QUERY_BATCH_SIZE),
               "QUERY_BATCH_SIZE must be no larger than QUERY_LEN");
 static_assert(queryLengthIsWholeNumberOfQueryBatches(QUERY_LEN, QUERY_BATCH_SIZE),

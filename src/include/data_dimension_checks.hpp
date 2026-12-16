@@ -8,6 +8,13 @@
 // data_dims.hpp. The arguments are signed so that a zero or negative macro value is
 // answered with "false" instead of wrapping around.
 
+// The kernel finds "every WARP_SIZE-th wave" with a bit mask (wave & (WARP_SIZE - 1)),
+// which is only a remainder when WARP_SIZE is a power of two (64 on AMD, 32 on NVIDIA).
+constexpr bool warpSizeIsPowerOfTwo(long long warp_size)
+{
+  return warp_size > 0 && (warp_size & (warp_size - 1)) == 0;
+}
+
 // The kernel processes QUERY_BATCH_SIZE query values per pass, so a query must hold at least one batch.
 constexpr bool queryBatchSizeIsNoLargerThanQueryLength(long long query_length, long long query_batch_size)
 {
@@ -21,9 +28,9 @@ constexpr bool queryLengthIsWholeNumberOfQueryBatches(long long query_length, lo
 }
 
 // The kernel loads the query values of a batch one warp (WARP_SIZE values) at a time.
-// With a batch size that is not a whole number of warps, the last load of the last
-// batch reaches further past the end of the queries than the WARP_SIZE values of
-// padding that the driver adds, so the kernel would read outside the query buffer.
+// With a batch size that is not a whole number of warps, the last load of a batch
+// would reach past the end of the batch, and for the last batch of the last read
+// past the end of the query buffer, which holds the queries and nothing after them.
 constexpr bool queryBatchSizeIsWholeNumberOfWarps(long long query_batch_size, long long warp_size)
 {
   return warp_size > 0 && query_batch_size > 0 && query_batch_size % warp_size == 0;

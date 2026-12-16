@@ -1,0 +1,22 @@
+# Single source of truth for the dependencies of the Python test harness under
+# test/. Exact versions of everything, including transitive dependencies, are
+# pinned in uv.lock.
+#
+#   uv sync                      # create .venv with the locked versions
+
+[project]
+name = "dtwhiz-test-harness"
+version = "0.0.0"
+description = "Test harness that compares the DTWax HIP kernel's scores with dtw-python"
+# The harness is developed and checked against Python 3.14.
+requires-python = ">=3.14"
+dependencies = [
+    "dtw-python==1.9.0",
+    "matplotlib==3.11.2",
+    "numpy==2.5.5",
+    "scipy==1.18.1",
+]
+
+[tool.uv]
+# The harness is a directory of scripts, not an installable package.
+package = false

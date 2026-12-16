@@ -4,22 +4,20 @@
 There is a python test harness and a suite of functionality tests in `DTWax/test`.
 
 ### Setting up the test environment
-A requirements.txt is provided to help set up the necessary environment (you may replace `my_env` with a different name of your choosing if you'd like):
+The harness targets Python 3.14. Its dependencies are declared in `pyproject.toml` at the top of the repository and pinned exactly in `uv.lock`. With [uv](https://docs.astral.sh/uv/) installed, this creates `.venv` with the right Python and packages:
 ```
-python3 -m venv my_env
-source my_env/bin/activate
-pip install -r requirements.txt
+uv sync
 ```
 
-The next time you want to activate the environment you just use:
+To activate the environment:
 ```
-source my_env/bin/activate
+source .venv/bin/activate
 ```
 
 ### Running tests
-Then the test suite can be run using:
+Then the test suite can be run from `test/` using:
 ```
-python3 test_DTWax.py
+python3 run_tests.py
 ```
 
 This will perform a number of builds and runs of DTWax and will verify the results by comparing the DTWax scores with the [dtw-python](https://pypi.org/project/dtw-python/) scores. Results are printed to the console, something like this:

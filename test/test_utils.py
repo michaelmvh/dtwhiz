@@ -190,6 +190,9 @@ class HarnessSettings:
     output_directory: Path = OUTPUT_DIR
     # Whether to save the inputs and results of queries that fail, for later debugging.
     save_failing_cases: bool = False
+    # The seed for every test's random signals. None draws a fresh seed per
+    # run, which each test prints so that a failure can be repeated.
+    random_seed: int | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -292,6 +295,13 @@ def scratch_directory() -> Path:
     directory = Path(tempfile.mkdtemp(prefix="dtwax_test_harness_"))
     atexit.register(shutil.rmtree, directory, ignore_errors=True)
     return directory
+
+
+def seed_for_random_signals(settings: HarnessSettings) -> int:
+    """Return the seed for one run's signals: the one asked for, or a fresh one."""
+    if settings.random_seed is not None:
+        return settings.random_seed
+    return int(np.random.default_rng().integers(10**9))
 
 
 def output_directory(settings: HarnessSettings) -> Path:

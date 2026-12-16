@@ -44,8 +44,8 @@ def _run_random_floats(
     configuration: RunConfiguration,
 ) -> bool:
     """Compare DTWax with dtw-python on uniformly random signals between 0 and 1."""
-    # A fresh seed for every run, printed below so that a failure can be reproduced.
-    seed = int(np.random.default_rng().integers(10**9))
+    # Printed below, so that a failure can be repeated with `run_tests.py --seed`.
+    seed = test_utils.seed_for_random_signals(settings)
     random_generator = np.random.default_rng(seed)
     reference = random_generator.random(ref_len).astype(np.float32)
     queries = random_generator.random((num_queries, query_len)).astype(np.float32)
@@ -69,7 +69,7 @@ def _run_random_zeros_and_ones(
     Every cost of such signals is a small integer, which 32-bit arithmetic
     computes without rounding, so these runs can demand exact equality.
     """
-    seed = int(np.random.default_rng().integers(10**9))
+    seed = test_utils.seed_for_random_signals(settings)
     random_generator = np.random.default_rng(seed)
     reference = random_generator.integers(0, 2, ref_len, dtype=np.int32)
     queries = random_generator.integers(0, 2, (num_queries, query_len), dtype=np.int32)

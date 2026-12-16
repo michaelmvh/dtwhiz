@@ -84,6 +84,16 @@ def build_argument_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        dest="random_seed",
+        help=(
+            "seed for the random signals, to repeat a failure with the seed it printed "
+            "(default: a fresh seed for every run)"
+        ),
+    )
+    parser.add_argument(
         "--output-directory",
         type=Path,
         default=test_utils.OUTPUT_DIR,
@@ -248,6 +258,7 @@ def main(
             toolchain=test_utils.toolchain_from_environment(environment),
             output_directory=options.output_directory,
             save_failing_cases=options.save_failing_cases,
+            random_seed=options.random_seed,
         )
     except ValueError as error:
         parser.error(str(error))

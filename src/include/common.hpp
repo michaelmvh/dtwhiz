@@ -41,6 +41,6 @@ typedef float value_ht;
 #define GT(a, b) (a > b)
 
 #define BLOCK_NUM 1024 // Multiple of 104 (CUs)
-#define STREAM_NUM 8 //16
+#define STREAM_NUM 8   //16
 
 #endif

@@ -282,7 +282,7 @@ int main(int argc, char **argv)
       // Move device_dist to host_dist
       ASSERT(hipMemcpyAsync(
           &host_dist[(batch_id * STREAM_NUM * BLOCK_NUM) +
-                     (stream_id*BLOCK_NUM)],
+                     (stream_id * BLOCK_NUM)],
           device_dist[stream_id], (sizeof(value_ht) * rds_in_stream),
           hipMemcpyDeviceToHost, stream_var[stream_id]));
 
@@ -294,7 +294,7 @@ int main(int argc, char **argv)
           (sizeof(float4) * REF_LEN * QUERY_LEN * rds_in_stream),
           hipMemcpyDeviceToHost,
           stream_var[stream_id]));
-          // 0));
+      // 0));
 #endif
     }
   }
@@ -331,13 +331,13 @@ int main(int argc, char **argv)
 
   for (int j = 0; j < NUM_READS; j++)
   {
-      // Calculate the appropriate start index for each read
-      int start_index = j * REF_LEN * QUERY_LEN;
-  
-      // Write the appropriate data from host_debug_data[j * REF_LEN * QUERY_LEN] to the file
-      file.write(reinterpret_cast<char*>(&host_debug_data[start_index]), sizeof(float4) * REF_LEN * QUERY_LEN);
+    // Calculate the appropriate start index for each read
+    int start_index = j * REF_LEN * QUERY_LEN;
+
+    // Write the appropriate data from host_debug_data[j * REF_LEN * QUERY_LEN] to the file
+    file.write(reinterpret_cast<char *>(&host_debug_data[start_index]), sizeof(float4) * REF_LEN * QUERY_LEN);
   }
-  
+
   file.close();
 #endif
 
@@ -356,7 +356,7 @@ int main(int argc, char **argv)
   }
   TIMERSTOP(free)
   auto end = std::chrono::high_resolution_clock::now();
-  std::chrono::duration<double, std::milli> duration = end - start;    // Output the results
+  std::chrono::duration<double, std::milli> duration = end - start; // Output the results
   std::cout << "Execution time: " << duration.count() << " ms" << std::endl;
   return 0;
 }

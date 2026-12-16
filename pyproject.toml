@@ -8,6 +8,7 @@
 #   uv run ruff check
 #   uv run mypy
 #   uv run pyright
+#   uv run pytest                # unit tests of the harness itself; needs no GPU
 
 [project]
 name = "dtwhiz-test-harness"
@@ -26,6 +27,8 @@ dependencies = [
 dev = [
     "mypy==2.5.0",
     "pyright==1.1.414",
+    # Runs the unit tests of the harness itself (test/unit_tests).
+    "pytest==9.2.0",
     "ruff==0.17.7",
     # Type stubs for scipy, which ships none of its own. The first three
     # version components track the scipy version above.
@@ -65,6 +68,21 @@ ignore = [
     # licenses live in the LICENSE_* files at the top level.
     "CPY001",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# pytest tests state what they check with plain `assert`, and compare against
+# small literal values that a named constant would not make clearer.
+"test/unit_tests/test_*.py" = ["S101", "PLR2004"]
+
+[tool.pytest.ini_options]
+# Only the unit tests of the harness are pytest tests. The GPU tests in
+# test/tests.py are run by test/run_tests.py.
+testpaths = ["test/unit_tests"]
+# The harness modules import each other as top-level modules (`import test_utils`).
+pythonpath = ["test", "test/unit_tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+xfail_strict = true
+filterwarnings = ["error"]
 
 [tool.mypy]
 python_version = "3.14"

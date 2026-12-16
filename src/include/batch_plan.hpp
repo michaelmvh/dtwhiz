@@ -52,4 +52,12 @@ constexpr StreamWorkload planStreamWorkload(size_t batch_index, size_t stream_in
           .read_count = std::min(reads_per_stream, number_of_reads - first_read_index)};
 }
 
+// The most reads that a stream handles in any one batch, which is what a per-read
+// device buffer of that stream needs room for. Every stream is at its fullest in the
+// first batch; a stream that gets nothing there never gets anything, and the answer is 0.
+constexpr size_t largestReadCountOfStream(size_t stream_index, size_t number_of_reads, size_t reads_per_stream, size_t stream_count)
+{
+  return planStreamWorkload(0, stream_index, number_of_reads, reads_per_stream, stream_count).read_count;
+}
+
 #endif // BATCH_PLAN_HPP

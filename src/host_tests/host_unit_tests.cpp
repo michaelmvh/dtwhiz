@@ -11,6 +11,7 @@
 #include "../include/read_from_txt.hpp"
 #include "../include/reference_rearrangement.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <exception>
@@ -577,6 +578,35 @@ namespace
     static_assert(planStreamWorkload(1, 0, 9000, 1024, 8).read_count == 808);
   }
 
+  // The largest workload of each stream, compared with the largest one found by going through every batch.
+  void testLargestReadCountOfStream()
+  {
+    for (size_t number_of_reads = 0; number_of_reads <= 40; number_of_reads++)
+    {
+      std::vector<size_t> largest_read_count_seen(3, 0);
+      for (const ReadsSentToStream &launch : planWithBatchPlanHeader(number_of_reads, 4, 3))
+      {
+        largest_read_count_seen[launch.stream_index] = std::max(largest_read_count_seen[launch.stream_index], launch.read_count);
+      }
+      bool every_stream_matches = true;
+      for (size_t stream_index = 0; stream_index < 3; stream_index++)
+      {
+        every_stream_matches = every_stream_matches && largestReadCountOfStream(stream_index, number_of_reads, 4, 3) == largest_read_count_seen[stream_index];
+      }
+      CHECK(every_stream_matches);
+    }
+    // 4 reads with the driver's configuration: stream 0 needs room for 4 reads, not for 1024,
+    // and the other seven streams need none.
+    CHECK(largestReadCountOfStream(0, 4, 1024, 8) == 4);
+    CHECK(largestReadCountOfStream(1, 4, 1024, 8) == 0);
+    // 9000 reads: the first batch fills every stream, the second only adds 808 reads to stream 0.
+    CHECK(largestReadCountOfStream(0, 9000, 1024, 8) == 1024);
+    CHECK(largestReadCountOfStream(7, 9000, 1024, 8) == 1024);
+    // 1500 reads: stream 1 gets the remaining 476.
+    CHECK(largestReadCountOfStream(1, 1500, 1024, 8) == 476);
+    CHECK(largestReadCountOfStream(2, 1500, 1024, 8) == 0);
+  }
+
   // Three billion reads do not fit in an int; the plan must still be exact.
   void testBatchPlanDoesNotOverflowForHugeReadCounts()
   {
@@ -613,6 +643,7 @@ namespace
     testBatchPlanMatchesTheOriginalDriverLoop();
     testBatchPlanSendsEveryReadExactlyOnce();
     testBatchPlanEdgeCases();
+    testLargestReadCountOfStream();
     testBatchPlanDoesNotOverflowForHugeReadCounts();
   }
 } // namespace

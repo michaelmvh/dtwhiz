@@ -133,7 +133,7 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
 #endif
   // On the device:
   ASSERT(hipMalloc(&device_ref, sizeof(value_ht) * reference_length));
-  for (int stream_id = 0; stream_id < STREAM_NUM; stream_id++)
+  for (size_t stream_id = 0; stream_id < stream_count; stream_id++)
   {
     ASSERT(hipMalloc(&device_query[stream_id], (sizeof(value_ht) * (reads_per_stream * query_length + warp_size))));
     ASSERT(hipMalloc(&device_dist[stream_id], (sizeof(value_ht) * reads_per_stream)));
@@ -142,7 +142,16 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
     ASSERT(hipStreamCreate(&stream_var[stream_id]));
 // MQ Debugging
 #ifdef HIP_DEBUG
-    ASSERT(hipMalloc(&d_debug_data[stream_id], sizeof(float4) * matrix_cells_per_read * reads_per_stream));
+    // A whole DTW matrix per read is large (16 bytes per cell), so each stream's debug buffer
+    // only has room for the most reads that the stream is ever given in one batch,
+    // which is fewer than BLOCK_NUM when there are few reads.
+    const size_t largest_read_count_of_this_stream = largestReadCountOfStream(stream_id, number_of_reads, reads_per_stream, stream_count);
+    // Special case: a stream that never gets any reads needs no debug buffer
+    d_debug_data[stream_id] = nullptr;
+    if (largest_read_count_of_this_stream > 0)
+    {
+      ASSERT(hipMalloc(&d_debug_data[stream_id], sizeof(float4) * matrix_cells_per_read * largest_read_count_of_this_stream));
+    }
 #endif
   }
 
@@ -274,9 +283,14 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
           hipMemcpyDeviceToHost, stream_var[stream_id]));
 
 #ifdef HIP_DEBUG
-      // Copy the debug data back to the host
+      // Copy the debug data back to the host, to the place of this workload's first read.
+      // d_debug_data[stream_id] is reused by this stream's kernel in the next batch. That is
+      // safe because of the order of work on the stream: a stream runs what it is given
+      // in the order it was given, and this copy is issued on the same stream after the
+      // kernel that fills the buffer and before the next batch's kernel that overwrites it.
+      // host_debug_data is pinned and stays allocated until after hipDeviceSynchronize below.
       ASSERT(hipMemcpyAsync(
-          &host_debug_data[(stream_id * reads_per_stream * matrix_cells_per_read)],
+          &host_debug_data[workload.first_read_index * matrix_cells_per_read],
           d_debug_data[stream_id],
           (sizeof(float4) * matrix_cells_per_read * workload.read_count),
           hipMemcpyDeviceToHost,

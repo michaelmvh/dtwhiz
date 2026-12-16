@@ -27,34 +27,6 @@ def _run_test(ref_len, query_len, num_queries=1, segment_size=1, thorough=False)
     return test_passes
 
 
-# def _run_test_thorough(ref_len, query_len, num_queries=1, segment_size=1):
-#     print(f"ref length={ref_len}, query len={query_len}, num_queries={num_queries}, segment size={segment_size}")
-#     reference = np.random.rand(ref_len).astype(np.float32)
-#     queries = np.random.rand(num_queries, query_len).astype(np.float32)
-#     return test_utils.run_test(reference, queries, segment_size)
-
-# def _save_test_case(reference, query, dtwax_results, python_results, directory="."):
-#     dtwax_score, dtwax_matrices = dtwax_results
-#     python_score, python_matrices = python_results
-#     # Save the reference and query into a data file
-#     script_dir = os.path.dirname(os.path.realpath(__file__))
-#     os.makedirs(os.path.join(script_dir, f"{directory}"), exist_ok=True)
-#     file_path = os.path.join(script_dir, f"{directory}/data.txt")
-#     with open(file_path, "w") as outFile:
-#         outFile.write(" ".join(map(str, reference)) + "\n")
-#         outFile.write(" ".join(map(str, query)) + "\n")
-
-#     # Save the figure
-#     file_path = os.path.join(script_dir, f"{directory}/diffs.png")
-#     title = f"python:{python_score}, dtwax={dtwax_score}"
-#     _save_diffs_plot(dtwax_matrices, python_matrices, file_path, title)
-
-#     # Save the cost matrices
-#     file_path = os.path.join(script_dir, f"{directory}/matrices.p")
-#     with open(file_path, "wb") as f:
-#         pickle.dump((dtwax_matrices, python_matrices), f)
-
-
 def _sweep(ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=False):
     all_pass = True
     for ref_batch_count in ref_batch_counts:
@@ -71,9 +43,7 @@ def _sweep(ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=
 def rlarge_qlarge():
     # numbers chosen to be similar to protein squiggle/template lens, rounded up to a multiple of 64
     all_pass = True
-    # for segment_size in [1,2,4,10,20]:
     for segment_size in [1]:
-        # test_passes = _run_test(64*600, 64*27, num_queries=1, segment_size=segment_size, thorough=False)
         test_passes = _run_test(
             2560, 320, num_queries=20, segment_size=8, thorough=True, save_failures=True
         )
@@ -94,10 +64,6 @@ def thorough_sweep():
     query_batch_counts = [1, 2, 5]
     segment_sizes = [1, 2, 3, 4, 8]
     depth = 10
-    # ref_batch_counts = [1]
-    # query_batch_counts = [1]
-    # segment_sizes = [2]
-    # depth = 1
     return _sweep(ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=True)
 
 
@@ -158,23 +124,14 @@ def protein_lookup_test():
         print(stdout)
         # Run a python based protein lookup test
         partial_func = functools.partial(test_utils.python_dtw_score, squiggle)
-        # print(f"Found {mp.cpu_count()} cpus to use")
-        # print("Running dtw-python", end='\r')
         start_time = time.time()
         with mp.Pool(processes=min(len(templates), mp.cpu_count())) as pool:
             python_scores = pool.map(partial_func, templates)
-        # print(f"Collected {len(python_scores)} results")
         print(f"Parallel dtw-python ran in {(time.time() - start_time) * 1000:.2f} ms")
 
         # Test the rankings
         correlation, _ = spearmanr(python_scores, dtwax_scores)
         print(f"Spearman correlation: {correlation:.2f}")
-
-    # script_dir = os.path.dirname(os.path.realpath(__file__))
-    # file_path = os.path.join(script_dir, 'protein_id_test.txt')
-    # dtwax_scores, _ = test_utils.launch_DTWax(file_path)
-    # python_scores = test_utils.launch_python_dtw(file_path)
-    # return test_utils.compare_scores(dtwax_scores, python_scores)
 
 
 # This DOES NOT work if you have more queries than BLOCK_NUM
@@ -234,10 +191,6 @@ def debug_a_test():
             _save_test_case(
                 reference, queries[i], dtwax_results[i], python_results[i], directory=f"query{i}"
             )
-        # for j in range(4):
-        #     mismatches = np.where(dtwax_results[i][1][j] != python_results[i][1][j])
-        #     mismatch_indices = [(int(x), int(y)) for x, y in zip(*mismatches)]
-        #     print("Mismatched indices:", mismatch_indices[:10])
     comparisons = [compare_results(d, p) for d, p in zip(dtwax_results, python_results)]
     print(f"{np.sum(comparisons)}/{len(comparisons)} queries were correctly processed")
     return np.all(comparisons)
@@ -268,7 +221,6 @@ def performance_test():
 def by_data_file_single_query():
     segment_size = 1
     script_dir = os.path.dirname(os.path.realpath(__file__))
-    # file_path = os.path.join(script_dir, '../data_files/64_64.txt')
     file_path = os.path.join(script_dir, "./passing_ints.txt")
 
     with open(file_path, "r") as inFile:
@@ -322,7 +274,6 @@ def by_data_file_single_query():
 
 def by_data_file():
     script_dir = os.path.dirname(os.path.realpath(__file__))
-    # file_path = os.path.join(script_dir, '../data_files/failing_ints.txt')
     file_path = os.path.join(script_dir, "./failing_ints.txt")
     file_path = os.path.join(script_dir, "./passing_ints.txt")
     with open(file_path, "r") as inFile:
@@ -421,21 +372,3 @@ def random_ints_thorough():
         plt.close()
 
     return np.all(comparisons)
-
-    # passing, mismatch = test_utils.compare_scores_get_mismatch(dtwax_scores, python_scores)
-    # if mismatch is not None:
-    #     script_dir = os.path.dirname(os.path.realpath(__file__))
-    #     failing_file_path = os.path.join(script_dir, "failing_ints.txt")
-    #     with open(failing_file_path, "w") as outFile:
-    #         outFile.write(" ".join(map(str, reference)) + "\n")
-    #         outFile.write(" ".join(map(str, queries[mismatch])) + "\n")
-    #     print(f"Failing case written to {failing_file_path}")
-
-    # # This doesn't necessarily use a passing case, it assumes the first query passed...
-    # script_dir = os.path.dirname(os.path.realpath(__file__))
-    # passing_file_path = os.path.join(script_dir, "passing_ints.txt")
-    # with open(passing_file_path, "w") as outFile:
-    #     outFile.write(" ".join(map(str, reference)) + "\n")
-    #     outFile.write(" ".join(map(str, queries[0])) + "\n")
-    # print(f"Passing case written to {passing_file_path}")
-    # return passing

@@ -63,21 +63,7 @@ def process_stdout(dtwax_stdout, ref_len, query_len, num_queries):
             matrices = read_debug_matrix(filename, ref_len, query_len, num_queries)
             os.remove(filename)
             return matrices
-        # match = re.match(r"\[(\d+),(\d+),(\d+)\]=([\d.]+)", line.strip())
-        # if match:
-        #     x, y, z, val = map(float, match.groups())
-        #     cost_matrices[int(x)][int(y), int(z)] = val
-        # match = re.match(
-        #     r"\[(\d+),(\d+),(\d+)\]=\(([^,]+),([^,]+),([^,]+),([^,]+)\)", line.strip())
-        # if match:
-        #     x, y, z, val, left, top, diag = match.groups()
-        #     x, y, z = int(x), int(y), int(z)
-        #     cost_matrices[x][y,z] = val
-        #     cost_left_matrices[x][y,z] = np.inf if left == "inf" else float(left)
-        #     cost_top_matrices[x][y,z] = np.inf if top == "inf" else float(top)
-        #     cost_diag_matrices[x][y,z] = np.inf if diag == "inf" else float(diag)
 
-    # return list(zip(cost_matrices, cost_left_matrices, cost_top_matrices, cost_diag_matrices))
     return False
 
 
@@ -175,8 +161,6 @@ def launch_DTWax(
         if found_results and re.match(r"^\d+\s+\d+\s+\d+\s+\d+", line.strip()):
             scores.append(float(line.strip().split()[-1]))
     return scores, dtwax_stdout
-    # except subprocess.CalledProcessError as e:
-    #     print("DTWax execution failed.")
 
 
 def launch_python_dtw(ref_data_file, queries_data_file, thorough=False):
@@ -240,12 +224,6 @@ def compare_scores_and_matrices(dtwax_results, python_results):
     print("Analyzing results (scores and cost matrices)")
     python_results = [(score, get_all_python_costs(matrix)) for score, matrix in python_results]
     comparisons = [compare_score_and_matrix(d, p) for d, p in zip(dtwax_results, python_results)]
-    # if save_failures:
-    #     for q, passes, d, p in zip(queries, comparisons, dtwax_results, python_results):
-    #         if not passes:
-    #             timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    #             save_test_case(ref, q, d, p, directory=timestamp)
-    #             print(f"Saved failing test case to {timestamp}")
 
     print(f"{np.sum(comparisons)}/{len(comparisons)} queries were correctly processed")
     if np.all(comparisons):
@@ -288,8 +266,6 @@ def compare_matrix(matrix_a, matrix_b, tolerance=1e-3):
 
     if len(mismatched_indices) > 0:
         print("Mismatched indices:", mismatched_indices[:10])
-    # else:
-    #     print("All values match within tolerance.")
     x, y = len(matrix_a), len(matrix_a[0])
     print(
         f"Found {len(mismatched_indices)}/{x * y} ({len(mismatched_indices) / (x * y):.2%}) elements didn't match"
@@ -310,49 +286,7 @@ def compare_score_and_matrix(a, b):
     costs_left_match = compare_matrix(matrices_a[:, :, 1], matrices_b[:, :, 1])
     costs_top_match = compare_matrix(matrices_a[:, :, 2], matrices_b[:, :, 2])
     costs_diag_match = compare_matrix(matrices_a[:, :, 3], matrices_b[:, :, 3])
-    # matrices_match = np.all([compare_matrix(a, b) for a, b in zip(matrices_a, matrices_b)])
     matrices_match = costs_match and costs_left_match and costs_top_match and costs_diag_match
     print(f"matrices match: {matrices_match}")
 
-    # for i in range(4):
-    #     print(matrices_a[:16, :16, i])
-
     return scores_match and matrices_match
-
-
-# def save_test_case(reference, query, dtwax_results, python_results, directory="."):
-#     dtwax_score, dtwax_matrices = dtwax_results
-#     python_score, python_matrices = python_results
-#     # Save the reference and query into a data file
-#     os.makedirs(os.path.join(SCRIPT_DIR, directory))
-#     write_data(reference, [query], f"{directory}/data.txt")
-
-#     # Save the cost matrices
-#     file_path = os.path.join(SCRIPT_DIR, f"{directory}/matrices.p")
-#     with open(file_path, "wb") as f:
-#         pickle.dump((dtwax_matrices, python_matrices), f)
-
-#     # Save the figure
-#     title = f"python:{python_score}, dtwax={dtwax_score}"
-#     save_diffs_plot(dtwax_matrices, python_matrices, f"{directory}/diffs.png", title)
-
-# def save_diffs_plot(dtwax_matrices, python_matrices, file_path='cost_matrices_diff.png', plot_title="Matrix differences"):
-#     diffs = [x == y for x, y in zip(dtwax_matrices, python_matrices)]
-#     titles = ["Costs", "Costs left", "Costs top", "Costs diag"]
-#     cmap = mcolors.ListedColormap(['#D1D1D1', '#444444'])
-#     norm = mcolors.BoundaryNorm([0, 0.5, 1], cmap.N)
-#     fig, axes = plt.subplots(2, 2, figsize=(10, 10))
-#     for ax, diff, title in zip(axes.flat, diffs, titles):
-#         im = ax.imshow(diff, cmap=cmap, norm=norm)
-#         ax.xaxis.tick_top()
-#         ax.set_title(title)
-#     legend_patches = [
-#         mpatches.Patch(color=cmap.colors[1], label='Correct value'),
-#         mpatches.Patch(color=cmap.colors[0], label='Incorrect value')
-#     ]
-
-#     fig.suptitle(plot_title, y=0.95, fontsize=16)
-#     fig.legend(handles=legend_patches, loc='upper center', ncol=2, fontsize=12, bbox_to_anchor=(0.5, 0.9))
-#     fig.tight_layout()
-#     plt.savefig(file_path, dpi=150, bbox_inches='tight')
-#     plt.close()

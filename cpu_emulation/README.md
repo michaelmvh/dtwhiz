@@ -1,6 +1,6 @@
 # CPU emulation tests of the DTW kernel
 
-The DTW kernel (`src/include/DTW.cpp`) only runs on an AMD GPU. This directory
+The DTW kernel (`src/include/dtw_kernel.hpp`) only runs on an AMD GPU. This directory
 compiles the **unmodified** kernel source with an ordinary host compiler, runs
 it on a small emulator of one GPU warp, and compares everything it computes
 with a plain reference DTW. It needs no GPU, HIP or ROCm, so it runs on a
@@ -249,7 +249,6 @@ clang-tidy exemptions, each written where it applies:
 | `readability-magic-numbers` off | `harness/.clang-tidy`, so for the tests only | Test inputs and expected values are literal numbers on purpose, as in `src/host_tests`. |
 | `NOLINT(bugprone-reserved-identifier)` | `fake_hip_include/hip/hip_runtime.h`, and `__fmaf_rn` in `emulator/tracked_float.hpp` | `__shared__`, `__shfl_up`, `__fmaf_rn`, ... are HIP's names; the kernel uses them. |
 | `NOLINT(readability-magic-numbers)` | the random number generator in `emulator/warp_launch.cpp` | The constants are those of the published SplitMix64 algorithm. |
-| `NOLINT(bugprone-suspicious-include)` | `#include "DTW.cpp"` in `harness/kernel_under_test.cpp` | Including the kernel source is the point; `src/include/DTW.hpp` has the same line. |
 
 ## Compiler warnings
 

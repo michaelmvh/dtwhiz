@@ -25,9 +25,9 @@ endif
 
 MAIN_FILE = main.cpp
 # main.cpp is the only translation unit and it includes every file under include/
-# (DTW.hpp includes DTW.cpp), so a change to any of them must trigger a rebuild.
+# (DTW.hpp includes dtw_kernel.hpp), so a change to any of them must trigger a rebuild.
 # This also picks up data_dims.hpp, which build/build_DTWax_v2.sh generates.
-INCLUDED_FILES = $(wildcard include/*.hpp include/*.cpp)
+INCLUDED_FILES = $(wildcard include/*.hpp)
 
 # Unit tests for the host-side logic that needs no GPU (the headers under include/ that
 # do not use HIP). They are built with an ordinary clang, without ROCm, with the same
@@ -41,7 +41,7 @@ HOST_TEST_SANITIZER_FLAGS = -fsanitize=address,undefined -fno-sanitize-recover=a
 # The formatter version is pinned so that everyone, and CI, gets identical output.
 # uvx (from uv) downloads and runs exactly that version.
 CLANG_FORMAT ?= uvx clang-format@23.1.8
-FORMATTED_FILES = $(MAIN_FILE) include/*.hpp include/*.cpp $(HOST_TEST_FILE)
+FORMATTED_FILES = $(MAIN_FILE) include/*.hpp $(HOST_TEST_FILE)
 # The CPU emulation of the kernel (../cpu_emulation) follows the same style.
 FORMATTED_FILES += ../cpu_emulation/emulator/*.hpp ../cpu_emulation/emulator/*.cpp \
 	../cpu_emulation/harness/*.hpp ../cpu_emulation/harness/*.cpp \

@@ -1,11 +1,11 @@
-// Compiles the UNMODIFIED kernel source (src/include/DTW.cpp) for the CPU warp
+// Compiles the UNMODIFIED kernel source (src/include/dtw_kernel.hpp) for the CPU warp
 // emulator. Built once per test shape and build variant; the Makefile supplies
 //   * a data_dims.hpp generated for the shape, on the include path;
 //   * -DHIP_DEBUG and/or -DNO_REF_DEL for the variant;
 //   * EXPECTED_... macros restating the shape, and the two names below.
 
 // Special case: the generated data_dims.hpp is included first. The kernel
-// includes "data_dims.hpp" itself, and the compiler would look next to DTW.cpp
+// includes "data_dims.hpp" itself, and the compiler would look next to dtw_kernel.hpp
 // first, where a stale copy from a real GPU build may lie. Both copies use the
 // same include guard, so whichever is included first wins.
 #include "data_dims.hpp"
@@ -48,7 +48,7 @@ static_assert(referenceHoldsAtLeastOneTile(REF_LEN, SEGMENT_SIZE, WARP_SIZE) &&
 // launches the kernel with HIP's `<<< >>>` syntax.
 namespace FullDTW
 {
-#include "DTW.cpp" // NOLINT(bugprone-suspicious-include): on purpose, as DTW.hpp does
+#include "dtw_kernel.hpp" // inside the namespace, as DTW.hpp does
 } // namespace FullDTW
 
 #include "harness/kernel_under_test.hpp"

@@ -49,7 +49,7 @@ namespace warp_emulator
   struct WatchedBuffer
   {
     std::string name;
-    std::string declared_at; // only for `__shared__` arrays, e.g. "DTW.cpp:136"
+    std::string declared_at; // only for `__shared__` arrays, e.g. "dtw_kernel.hpp:136"
     const TrackedFloat *first_value = nullptr;
     std::size_t value_count = 0;
     // Accesses this many values before or after the buffer are reported as out
@@ -143,7 +143,7 @@ namespace warp_emulator
   void close_shared_memory_declaration();
   void notice_default_constructed_value(const TrackedFloat *address);
 
-  // "DTW.cpp:136" from a full path and a line number.
+  // "dtw_kernel.hpp:136" from a full path and a line number.
   std::string describe_source_line(const char *file, int line);
 
 } // namespace warp_emulator

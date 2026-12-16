@@ -12,7 +12,8 @@
 #
 # Shape names read tiles<T>_batches<B>_segment<S>_batchsize<Q>_reads<N>:
 # T reference tiles (REF_BATCH), B query batches (QUERY_BATCH), SEGMENT_SIZE S,
-# QUERY_BATCH_SIZE Q, N reads. Line numbers below refer to src/include/DTW.cpp
+# QUERY_BATCH_SIZE Q, N reads. Line numbers below refer to the kernel source
+# (src/include/dtw_kernel.hpp, which was named DTW.cpp then)
 # as of the commit that added this file.
 
 

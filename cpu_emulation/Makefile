@@ -24,6 +24,12 @@ sanitizer_flags := -fsanitize=address,undefined -fno-sanitize-recover=undefined 
 # reports that read itself (and never carries it out), and expected_failures.txt
 # tracks it. Remove this flag once that entry is gone.
 kernel_sanitizer_flags := -fno-sanitize=bounds
+# AddressSanitizer's stack-use-after-return check (on by default on Linux)
+# gives every stack a large shadow "fake stack". The emulator creates 64 fresh
+# stacks for every block of every launch, which made the tests many times
+# slower, so that one check is switched off for the test runs.
+ASAN_OPTIONS ?= detect_stack_use_after_return=0
+export ASAN_OPTIONS
 else
 build_directory := build/plain
 sanitizer_flags :=

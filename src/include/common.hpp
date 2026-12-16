@@ -29,16 +29,16 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 #define COMMON_HPP
 
 //...............global variables..........................//
-typedef float value_ht;
+using value_ht = float;
 #define FLOAT2HALF(a) a
 #define HALF2FLOAT(a) a
 #define FIND_MIN(a, b) min(a, b)
 #define FIND_MAX(a, b) max(a, b)
 #define FMA(a, b, c) __fmaf_rn(a, b, c)
-#define ADD(a, b) (a + b)
-#define SUB(a, b) (a - b) // make sure b is power of 2
-#define SQRT(a) sqrtf(a)  // a is to be float
-#define GT(a, b) (a > b)
+#define ADD(a, b) ((a) + (b))
+#define SUB(a, b) ((a) - (b)) // make sure b is power of 2
+#define SQRT(a) sqrtf(a)      // a is to be float
+#define GT(a, b) ((a) > (b))
 
 #define BLOCK_NUM 1024 // Multiple of 104 (CUs)
 #define STREAM_NUM 8   //16

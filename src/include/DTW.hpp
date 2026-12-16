@@ -31,7 +31,8 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 namespace FullDTW
 {
 
-#include "DTW.cpp"
+// The kernel lives in DTW.cpp and is included here on purpose, inside the namespace.
+#include "DTW.cpp" // NOLINT(bugprone-suspicious-include)
 
   template <typename val_t, typename idx_t>
 
@@ -54,8 +55,6 @@ namespace FullDTW
         d_debug_data
 #endif
     );
-
-    return;
   }
 
 } // namespace FullDTW

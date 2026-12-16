@@ -30,7 +30,7 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 
 #include <cstdint>
 #include <iostream>
-#include <stdio.h>
+#include <cstdio>
 #include <string>
 #include <unistd.h>
 
@@ -39,13 +39,15 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 #endif
 
 #ifndef __HIPCC__
-#define TIMERSTART(label)                                                \
-  std::chrono::time_point<std::chrono::system_clock> a##label, b##label; \
+#define TIMERSTART(label)                                      \
+  std::chrono::time_point<std::chrono::system_clock> a##label; \
+  std::chrono::time_point<std::chrono::system_clock> b##label; \
   a##label = std::chrono::system_clock::now();
 #else
 #define TIMERSTART(label)                \
   ASSERT(hipSetDevice(0));               \
-  hipEvent_t start##label, stop##label;  \
+  hipEvent_t start##label;               \
+  hipEvent_t stop##label;                \
   float time##label;                     \
   ASSERT(hipEventCreate(&start##label)); \
   ASSERT(hipEventCreate(&stop##label));  \
@@ -85,7 +87,8 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 // macros-----------------------------------------------------//
 #define TIMERSTART_HIP(label)            \
   ASSERT(hipSetDevice(0));               \
-  hipEvent_t start##label, stop##label;  \
+  hipEvent_t start##label;               \
+  hipEvent_t stop##label;                \
   float time##label;                     \
   ASSERT(hipEventCreate(&start##label)); \
   ASSERT(hipEventCreate(&stop##label));  \
@@ -97,7 +100,7 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
   ASSERT(hipEventSynchronize(stop##label));                             \
   ASSERT(hipEventElapsedTime(&time##label, start##label, stop##label)); \
   std::cout << "TIMING: " << time##label << " ms "                      \
-            << ((QUERY_LEN / (time##label * 1e3)) * NUM_READS / 10)     \
+            << ((QUERY_LEN / (time##label * 1e3)) * (NUM_READS) / 10)   \
             << " Mbps (" << #label << ")" << std::endl;
 
 //..........................................................other
@@ -114,7 +117,9 @@ inline void gpuAssert(hipError_t code, const char *file, int line,
     fprintf(stderr, "GPUassert: %s %s %d\n", hipGetErrorString(code), file,
             line);
     if (abort)
+    {
       exit(code);
+    }
   }
 }
 

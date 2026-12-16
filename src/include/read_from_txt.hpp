@@ -10,7 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 
-inline void readRefFromTxt(std::string data_file, value_t *ref)
+inline void readRefFromTxt(const std::string &data_file, value_t *ref)
 {
   std::ifstream refFile(data_file);
   if (!refFile)
@@ -25,16 +25,16 @@ inline void readRefFromTxt(std::string data_file, value_t *ref)
   {
     throw std::runtime_error("Error: Could not find reference data in file");
   }
-  std::stringstream ss(line);
+  std::stringstream line_stream(line);
   float value;
   size_t index = 0;
-  while (ss >> value)
+  while (line_stream >> value)
   {
     if (index >= REF_LEN)
     {
       throw std::runtime_error("Error: Reference line contains more numbers than the expected REF_LEN=" + std::to_string(REF_LEN));
     }
-    ref[index++] = float(value);
+    ref[index++] = value;
   }
   if (index != REF_LEN)
   {
@@ -42,7 +42,7 @@ inline void readRefFromTxt(std::string data_file, value_t *ref)
   }
 }
 
-inline void readQueriesFromTxt(std::string data_file, value_t *queries)
+inline void readQueriesFromTxt(const std::string &data_file, value_t *queries)
 {
   std::ifstream queriesFile(data_file);
   if (!queriesFile)
@@ -56,18 +56,20 @@ inline void readQueriesFromTxt(std::string data_file, value_t *queries)
   {
     // Skip empty lines (e.g., trailing whitespace)
     if (line.empty())
+    {
       continue;
+    }
     // Read each line of space separated values
-    std::stringstream ss(line);
+    std::stringstream line_stream(line);
     float value;
     size_t index = 0;
-    while (ss >> value)
+    while (line_stream >> value)
     {
       if (index >= QUERY_LEN)
       {
         throw std::runtime_error("Error: Query line has more numbers than the expected QUERY_LEN=" + std::to_string(QUERY_LEN));
       }
-      queries[query_num * QUERY_LEN + index++] = float(value);
+      queries[query_num * QUERY_LEN + index++] = value;
     }
     if (index != QUERY_LEN)
     {
@@ -93,10 +95,10 @@ inline void readDataFromTxt(std::ifstream &inFile, value_t *ref, value_t *querie
     throw std::runtime_error("Error: Missing reference line");
   }
   {
-    std::stringstream ss(line);
+    std::stringstream line_stream(line);
     float value;
     size_t index = 0;
-    while (ss >> value)
+    while (line_stream >> value)
     {
       if (index >= REF_LEN)
       {
@@ -116,12 +118,14 @@ inline void readDataFromTxt(std::ifstream &inFile, value_t *ref, value_t *querie
   {
     // Skip empty lines (e.g., trailing whitespace)
     if (line.empty())
+    {
       continue;
+    }
 
-    std::stringstream ss(line);
+    std::stringstream line_stream(line);
     float value;
     size_t index = 0;
-    while (ss >> value)
+    while (line_stream >> value)
     {
       if (index >= QUERY_LEN)
       {

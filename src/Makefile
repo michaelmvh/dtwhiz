@@ -44,7 +44,15 @@ INCLUDED_FILES = $(wildcard include/*.hpp include/*.cpp)
 CLANG_FORMAT ?= uvx clang-format@23.1.8
 FORMATTED_FILES = $(MAIN_FILE) include/*.hpp include/*.cpp
 
-.PHONY: all debug format format-check clean
+# clang-tidy has to parse the HIP code exactly as hipcc does, so it is given hipcc's own
+# built-in headers (its "resource directory") and the ROCm install. Its major version
+# is therefore kept equal to that of the clang inside ROCm (22 for ROCm 7.2).
+CLANG_TIDY ?= uvx clang-tidy@22.1.8
+ROCM_PATH ?= /opt/rocm
+TIDY_COMPILER_FLAGS = -x hip --rocm-path=$(ROCM_PATH) -resource-dir $(shell $(HIPCC) -print-resource-dir) \
+	--offload-arch=$(OFFLOAD_ARCH) $(CXXFLAGS)
+
+.PHONY: all debug format format-check tidy clean
 
 all: main
 
@@ -63,6 +71,12 @@ format:
 # Fail, without changing anything, if any source does not match ../.clang-format.
 format-check:
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMATTED_FILES)
+
+# Static analysis with ../.clang-tidy, once as the normal build sees the code and once
+# as the debug build does. Like a build, it needs include/data_dims.hpp to exist.
+tidy:
+	$(CLANG_TIDY) --quiet $(MAIN_FILE) -- $(TIDY_COMPILER_FLAGS)
+	$(CLANG_TIDY) --quiet $(MAIN_FILE) -- $(TIDY_COMPILER_FLAGS) -DHIP_DEBUG
 
 clean:
 	rm -rf main main_debug

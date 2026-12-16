@@ -27,10 +27,10 @@ All rights reserved.
 #include <hip/hip_runtime.h>
 #include <hip/hip_runtime_api.h>
 
-#include <assert.h>
+#include <cassert>
 #include <cstdint>
 #include <iostream>
-#include <stdio.h>
+#include <cstdio>
 #include <string>
 #include <unistd.h>
 #include <chrono>
@@ -47,6 +47,9 @@ using namespace FullDTW;
 
 hipStream_t stream_var[STREAM_NUM];
 
+// main deliberately lets the std::runtime_error for bad arguments or unreadable
+// input files escape, which ends the program with the message.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 int main(int argc, char **argv)
 {
   auto start = std::chrono::high_resolution_clock::now();
@@ -100,14 +103,14 @@ int main(int argc, char **argv)
   }
 
   // Storage on host (CPU) and device (GPU)
-  value_ht *host_ref,               // Reference squiggle on CPU
-      *temp_host_ref,               // Reference will be temporarily stored here, prior to memory coalescing
-      *host_query,                  // Queries on CPU
-      *host_dist,                   // distance results on CPU
-      *device_ref,                  // One reference across all streams
-      *device_query[STREAM_NUM],    // One device_query per stream
-      *device_dist[STREAM_NUM],     // One device_dist (distance results) per stream
-      *device_last_row[STREAM_NUM]; // Last row of sub-matrix (one per stream)
+  value_ht *host_ref;                    // Reference squiggle on CPU
+  value_ht *temp_host_ref;               // Reference will be temporarily stored here, prior to memory coalescing
+  value_ht *host_query;                  // Queries on CPU
+  value_ht *host_dist;                   // distance results on CPU
+  value_ht *device_ref;                  // One reference across all streams
+  value_ht *device_query[STREAM_NUM];    // One device_query per stream
+  value_ht *device_dist[STREAM_NUM];     // One device_dist (distance results) per stream
+  value_ht *device_last_row[STREAM_NUM]; // Last row of sub-matrix (one per stream)
 // MQ Debugging
 #ifdef HIP_DEBUG
   float4 *host_debug_data; // On the host side
@@ -178,14 +181,14 @@ int main(int argc, char **argv)
   // Rearrange the reference values for memory coalescing on the device
   // (optimization). Each WARP_SIZE length chunk of host_ref is populated
   // with values collected by taking strides of length SEGMENT_SIZE.
-  idxt k = 0;
+  idxt coalesced_index = 0;
   for (idxt ref_batch = 0; ref_batch < REF_BATCH; ref_batch++)
   {
     for (idxt i = 0; i < SEGMENT_SIZE; i++)
     {
       for (idxt j = 0; j < WARP_SIZE; j++)
       {
-        host_ref[k++] = temp_host_ref[(ref_batch * REF_TILE_SIZE) + (j * SEGMENT_SIZE) + i];
+        host_ref[coalesced_index++] = temp_host_ref[(ref_batch * REF_TILE_SIZE) + (j * SEGMENT_SIZE) + i];
       }
     }
   }

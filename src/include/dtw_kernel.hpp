@@ -12,21 +12,32 @@
 namespace FullDTW
 {
 
-// Cost function if reference deletions are permitted
-// Cost = (r1-q)^2 + min(left, top, diag)
+  // The accumulated cost of one cell of the DTW matrix:
+  //   (reference_value - query_value)^2 + the cheapest of the cells it can be reached from.
+  // Those are the cell to the left (same query value, previous reference value), the cell
+  // above (previous query value, same reference value) and the cell on the diagonal.
+  // With NO_REF_DEL the step from the left is forbidden. That step advances along the
+  // reference without using up a query value, which this code calls a reference deletion.
+  //
+  // The rounding is part of the kernel's contract and must not change: the squared
+  // difference is rounded to a float first, and the sum is rounded second (two fused
+  // multiply-adds, the first adding 0 and the second multiplying by 1). The emulator's
+  // reference DTW and the tolerance of the Python test harness assume exactly this.
+  template <typename val_t>
+  __device__ __forceinline__ val_t
+  cost_of_matrix_cell(const val_t &query_value, const val_t &reference_value,
+                      // cost_left is not read when NO_REF_DEL is defined
+                      [[maybe_unused]] const val_t &cost_left, const val_t &cost_above, const val_t &cost_diagonal)
+  {
+    const val_t difference = reference_value - query_value;
+    const val_t squared_difference = __fmaf_rn(difference, difference, 0.0f);
 #ifndef NO_REF_DEL
-#define COST_FUNCTION(q, r, left, top, diag) \
-  FMA(FMA(SUB(r, q), SUB(r, q), 0.0f), 1.0f, \
-      FIND_MIN(left, FIND_MIN(top, diag)))
-
-// Cost function if reference deletions are not permitted
-// Cost = cost_here + min(top, diag)
-// (cannot move directly left to right, as that would be a reference deletion)
+    const val_t cheapest_predecessor = min(cost_left, min(cost_above, cost_diagonal));
 #else
-#define COST_FUNCTION(q, r, left, top, diag) \
-  FMA(FMA(SUB(r, q), SUB(r, q), 0.0f), 1.0f, \
-      FIND_MIN(top, diag))
+    const val_t cheapest_predecessor = min(cost_above, cost_diagonal);
 #endif
+    return __fmaf_rn(squared_difference, 1.0f, cheapest_predecessor);
+  }
 
   // Compute SEGMENT_SIZE cells of the DTW matrix
   // Computes a SEGMENT_SIZE portion of a row, for which the query value is query_val
@@ -59,8 +70,8 @@ namespace FullDTW
     int row = query_batch * QUERY_BATCH_SIZE + wave - thread_id - 1;
     val_t penalty_top = penalty_here[0];
 #endif
-    penalty_here[0] = COST_FUNCTION(query_val, ref[0], penalty_left,
-                                    penalty_here[0], penalty_diag);
+    penalty_here[0] = cost_of_matrix_cell(query_val, ref[0], penalty_left,
+                                          penalty_here[0], penalty_diag);
 #ifdef HIP_DEBUG
     debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[0], penalty_left, penalty_top, penalty_diag);
     // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);
@@ -81,8 +92,8 @@ namespace FullDTW
       penalty_top = penalty_here[i];
 #endif
       penalty_here[i] =
-          COST_FUNCTION(query_val, ref[i], penalty_here[i - 1],
-                        penalty_here[i], penalty_temp[0]);
+          cost_of_matrix_cell(query_val, ref[i], penalty_here[i - 1],
+                              penalty_here[i], penalty_temp[0]);
 #ifdef HIP_DEBUG
       debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[i], penalty_here[i - 1], penalty_top, penalty_temp[0]);
       // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);
@@ -95,8 +106,8 @@ namespace FullDTW
       penalty_top = penalty_here[i + 1];
 #endif
       penalty_here[i + 1] =
-          COST_FUNCTION(query_val, ref[i + 1], penalty_here[i],
-                        penalty_here[i + 1], penalty_temp[1]);
+          cost_of_matrix_cell(query_val, ref[i + 1], penalty_here[i],
+                              penalty_here[i + 1], penalty_temp[1]);
 #ifdef HIP_DEBUG
       debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[i + 1], penalty_here[i], penalty_top, penalty_temp[1]);
       // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);
@@ -109,8 +120,8 @@ namespace FullDTW
     penalty_top = penalty_here[SEGMENT_SIZE - 1];
 #endif
     penalty_here[SEGMENT_SIZE - 1] =
-        COST_FUNCTION(query_val, ref[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2],
-                      penalty_here[SEGMENT_SIZE - 1], penalty_temp[0]);
+        cost_of_matrix_cell(query_val, ref[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2],
+                            penalty_here[SEGMENT_SIZE - 1], penalty_temp[0]);
 #ifdef HIP_DEBUG
     debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2], penalty_top, penalty_temp[0]);
     // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);

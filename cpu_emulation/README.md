@@ -211,7 +211,7 @@ At the time of writing the list has three groups (details in the file):
 * **Arithmetic** is the host's IEEE float arithmetic with `fmaf` and `fminf`.
   These are the operations HIP documents for `__fmaf_rn` and `min`, but the
   GPU's own code generation (for example its contraction of expressions that
-  do not go through the FMA macros) is not reproduced.
+  do not go through `__fmaf_rn`) is not reproduced.
 * **Out-of-bounds accesses** are recognised within 4096 values of a buffer.
   Further away, a tracked access looks like a local variable; the sanitizer
   build is the backstop for those.

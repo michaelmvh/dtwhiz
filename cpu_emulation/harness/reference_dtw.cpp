@@ -66,8 +66,8 @@ ReferenceAlignment align_with_reference_dtw(std::span<const float> reference, st
       {
         cheapest_way_in = std::fmin(alignment.cost_to_the_left(query_index, reference_index), cheapest_way_in);
       }
-      // Written with the same two fused multiply-adds as COST_FUNCTION in the
-      // kernel (FMA(FMA(d, d, 0), 1, min)), i.e. the squared difference and
+      // Written with the same two fused multiply-adds as cost_of_matrix_cell in
+      // the kernel (fma(fma(d, d, 0), 1, min)), i.e. the squared difference and
       // the sum are each rounded once, so that results can be compared bit
       // for bit. A plain `d * d + min` could be contracted by the compiler
       // into ONE fused operation with a different rounding.

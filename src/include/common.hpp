@@ -28,13 +28,6 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 #ifndef COMMON_HPP
 #define COMMON_HPP
 
-// The kernel's float operations. They are macros so that the kernel reads the same
-// whatever its value type is: the CPU emulation tests instantiate it with a float
-// that tracks its own accesses.
-#define FIND_MIN(a, b) min(a, b)
-#define FMA(a, b, c) __fmaf_rn(a, b, c)
-#define SUB(a, b) ((a) - (b))
-
 #define BLOCK_NUM 1024 // Reads per kernel launch on one stream, one GPU block each
 #define STREAM_NUM 8   //16
 

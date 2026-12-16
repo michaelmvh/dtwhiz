@@ -1,5 +1,58 @@
 // The DTW kernel: the code that runs on the GPU. DTW.hpp launches it, and the CPU
 // emulation tests (cpu_emulation/) compile this same file against stand-in HIP headers.
+//
+// How the kernel works
+// --------------------
+// One block computes the DTW distance between one read (a query of QUERY_LEN values) and
+// the reference (REF_LEN values). A block is exactly one warp of WARP_SIZE threads.
+//
+// The DTW matrix has one row per query value and one column per reference value. It is
+// computed as a grid of rectangles: the reference is cut into REF_TILE_COUNT tiles of
+// REF_TILE_SIZE columns, the query into QUERY_BATCH_COUNT batches of QUERY_BATCH_SIZE
+// rows. The rectangles are computed one after another: query batch by query batch from
+// the top, and within a batch tile by tile from the left.
+//
+// Inside a rectangle, thread t owns SEGMENT_SIZE neighbouring columns (columns
+// t * SEGMENT_SIZE onwards of the tile) and keeps the newest cost of each of them in its
+// registers penalty_here[]. Time is counted in waves, 1 to NUM_WAVES. On wave w, thread t
+// computes row w - t - 1 of the rectangle, if there is such a row: thread t works on
+// waves t + 1 to t + QUERY_BATCH_SIZE, and the last thread finishes row r on wave
+// r + WARP_SIZE. The cells computed on one wave therefore lie on an anti-diagonal, and
+// whatever a thread's first cell needs was computed on an earlier wave:
+//   above     the thread's own penalty_here[0], from its previous wave;
+//   left      the last cell thread t - 1 computed on the previous wave, which is in the
+//             same row. It is handed up with __shfl_up after every wave (penalty_left);
+//   diagonal  what penalty_left was one wave earlier (penalty_diag).
+// The remaining cells of a segment only need the thread's own registers.
+//
+// Query values travel the same way. Each wave, every thread hands the query value it
+// just used to thread t + 1 (query_val, __shfl_up), and thread 0 takes a new one from
+// new_query_val. That is a buffer of the next WARP_SIZE query values, one per thread:
+// loaded with a single coalesced read every WARP_SIZE waves, and moved down one thread
+// per wave with __shfl_down so that thread 0 always holds the next value.
+//
+// The reference is stored rearranged (see reference_rearrangement.hpp): value i of
+// thread t's segment in tile k is at ref[k * REF_TILE_SIZE + t + i * WARP_SIZE], so the
+// warp loads a tile with SEGMENT_SIZE coalesced reads.
+//
+// What crosses the borders between rectangles:
+//   * To the tile on the right: its thread 0 needs, as "left", the last column of this
+//     tile. That column belongs to the last thread, which produces one row of it per
+//     wave. It is saved in penalty_last_col, a __shared__ array with one entry per row
+//     of the batch. The values ride down the warp in last_col_penalty_shuffled
+//     (__shfl_down every wave), so that once every WARP_SIZE waves all threads together
+//     store WARP_SIZE consecutive rows with one coalesced write.
+//   * To the query batch below: the last row of every tile is written to device_last_row
+//     (global memory, REF_LEN values per read, in the same rearranged order as the
+//     reference) and loaded into penalty_here at the start of the same tile in the next
+//     batch, where it serves as the row "above".
+//   * The corner between four rectangles: the diagonal of thread 0's first cell, in a
+//     tile that is not the first and a batch that is not the first, is the bottom-right
+//     cell of the rectangle above and to the left. By then that tile has overwritten its
+//     part of device_last_row, so the value is set aside earlier, in dist[block_id].
+//
+// The result is the bottom-right cell of the whole matrix: the last thread's
+// penalty_here[SEGMENT_SIZE - 1] after the last rectangle. It is written to dist[block_id].
 #ifndef DTW_KERNEL_HPP
 #define DTW_KERNEL_HPP
 

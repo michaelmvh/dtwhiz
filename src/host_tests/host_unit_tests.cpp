@@ -280,6 +280,46 @@ namespace
                                        "does not exist or cannot be opened"));
   }
 
+  // 2 reads of 3 float32 values are 24 bytes. Any other file size is an error that
+  // states both sizes, and nothing is read into the buffer.
+  void testQueryBinaryReaderRejectsWrongFileSizes(const TemporaryDirectory &directory)
+  {
+    struct WrongFile
+    {
+      std::string contents;
+      std::string expected_text_in_message;
+    };
+    const std::vector<WrongFile> wrong_files = {
+        // One value short, one byte short, empty.
+        {.contents = bytesOfFloat32Values({1.0f, 2.0f, 3.0f, 4.0f, 5.0f}), .expected_text_in_message = "holds 20 bytes, but 24 bytes were expected"},
+        {.contents = bytesOfFloat32Values({1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}).substr(0, 23), .expected_text_in_message = "holds 23 bytes, but 24 bytes were expected"},
+        {.contents = "", .expected_text_in_message = "holds 0 bytes, but 24 bytes were expected"},
+        // One value too many, one byte too many.
+        {.contents = bytesOfFloat32Values({1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f}), .expected_text_in_message = "holds 28 bytes, but 24 bytes were expected"},
+        {.contents = bytesOfFloat32Values({1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}) + "x", .expected_text_in_message = "holds 25 bytes, but 24 bytes were expected"},
+    };
+    for (const WrongFile &wrong_file : wrong_files)
+    {
+      // One element more than expected, so that a reader which reads a too long file anyway is caught.
+      std::vector<value_t> queries(7, untouched);
+      CHECK(throwsRuntimeErrorMentioning([&]
+                                         { readQueriesFromBin(directory.writeFile("queries.bin", wrong_file.contents), queries.data(), 2, 3); },
+                                         wrong_file.expected_text_in_message));
+      CHECK(queries == std::vector<value_t>(7, untouched));
+    }
+    // The message says which way the size is wrong, and what the expected size is made of.
+    std::vector<value_t> queries(6, untouched);
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readQueriesFromBin(directory.writeFile("queries.bin", "12345678"), queries.data(), 2, 3); },
+                                       "too short"));
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readQueriesFromBin(directory.writeFile("queries.bin", std::string(32, 'x')), queries.data(), 2, 3); },
+                                       "too long"));
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readQueriesFromBin(directory.writeFile("queries.bin", "12345678"), queries.data(), 2, 3); },
+                                       "NUM_READS=2 queries of QUERY_LEN=3"));
+  }
+
   // ~~~ Reference rearrangement ~~~
 
   void testRearrangementOfTheDocumentedExample()
@@ -492,6 +532,7 @@ namespace
     testReferenceTextReader(directory_for_input_files);
     testQueryTextReader(directory_for_input_files);
     testQueryBinaryReader(directory_for_input_files);
+    testQueryBinaryReaderRejectsWrongFileSizes(directory_for_input_files);
 
     testRearrangementOfTheDocumentedExample();
     testRearrangementWithSegmentSizeOneChangesNothing();

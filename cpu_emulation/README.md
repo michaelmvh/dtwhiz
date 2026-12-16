@@ -38,11 +38,13 @@ with Apple clang on arm64 macOS and with g++ and clang++ on x86-64 Ubuntu
 | `emulator/memory_checker.*` | Bounds, data-race and cross-block checks on device memory. |
 | `harness/kernel_under_test.cpp` | The one file that includes the kernel. Compiled once per shape and build variant. |
 | `harness/emulated_kernel_run.*` | The host side of a launch: device buffers, the reference rearrangement (shared with `src/main.cpp`), query padding. |
+| `harness/float_bits.hpp` | Bit-for-bit comparison of two floats. |
 | `harness/reference_dtw.*` | The reference: full-matrix DTW, one cell at a time. |
 | `harness/test_signals.*` | The data sets. |
 | `harness/test_kernel_under_test.cpp` | The test program of one compiled kernel. |
 | `harness/check_results_against_expected_failures.cpp` | Compares all results with `expected_failures.txt`, strictly. |
 | `harness/emulator_self_test.cpp` | Tests of the emulator itself, on tiny kernels with known faults. |
+| `harness/.clang-tidy` | The one clang-tidy exemption for the tests (literal numbers). |
 | `generate_data_dims.sh` | Produces a shape's `data_dims.hpp` from the template inside `build/build_DTWax_v2.sh`. |
 | `expected_failures.txt` | The issues the kernel is currently known to have. |
 | `Makefile` | The list of shapes and variants, and all build rules. |
@@ -222,6 +224,32 @@ At the time of writing the list has three groups (details in the file):
   size limits is modelled.
 * The stack switch in `logical_thread_fibers.cpp` is a few lines of assembly
   and exists for x86-64 and 64-bit ARM only.
+
+## Checks on this code
+
+The emulator and harness are held to the same checks as the rest of the
+repository, all run by CI with pinned tool versions (through `uvx`):
+
+```sh
+make -C src format-check                  # clang-format, with the repository's .clang-format
+make -C src format                        # ... and to reformat
+make -C cpu_emulation tidy                # clang-tidy, every finding an error
+SDKROOT=$(xcrun --show-sdk-path) make -C cpu_emulation tidy   # the same on macOS
+```
+
+`tidy` analyses every source file here and, for one shape in all four build
+variants, the kernel as this directory compiles it. `generate_data_dims.sh` is
+checked with shellcheck and shfmt (the `formatting` job of
+`.github/workflows/cpp.yml`).
+
+clang-tidy exemptions, each written where it applies:
+
+| Exemption | Where | Why |
+| --- | --- | --- |
+| `readability-magic-numbers` off | `harness/.clang-tidy`, so for the tests only | Test inputs and expected values are literal numbers on purpose, as in `src/host_tests`. |
+| `NOLINT(bugprone-reserved-identifier)` | `fake_hip_include/hip/hip_runtime.h`, and `__fmaf_rn` in `emulator/tracked_float.hpp` | `__shared__`, `__shfl_up`, `__fmaf_rn`, ... are HIP's names; the kernel uses them. |
+| `NOLINT(readability-magic-numbers)` | the random number generator in `emulator/warp_launch.cpp` | The constants are those of the published SplitMix64 algorithm. |
+| `NOLINT(bugprone-suspicious-include)` | `#include "DTW.cpp"` in `harness/kernel_under_test.cpp` | Including the kernel source is the point; `src/include/DTW.hpp` has the same line. |
 
 ## Compiler warnings
 

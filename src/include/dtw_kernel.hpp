@@ -4,8 +4,6 @@
 #define DTW_KERNEL_HPP
 
 #include <hip/hip_runtime.h>
-#include <hip/hip_cooperative_groups.h>
-#include <hip/amd_detail/host_defines.h>
 
 #include "common.hpp"
 #include "datatypes.hpp"

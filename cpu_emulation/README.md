@@ -31,7 +31,7 @@ with Apple clang on arm64 macOS and with g++ and clang++ on x86-64 Ubuntu
 
 | Path | What it is |
 | --- | --- |
-| `fake_hip_include/hip/` | Stand-ins for the HIP headers the kernel includes: `__device__`, `__global__`, `__shared__`, `threadIdx`, `blockIdx`, `__shfl_up`, `__shfl_down`, `__fmaf_rn`, `min`, `max`, `float4`. |
+| `fake_hip_include/hip/` | A stand-in for the one HIP header the kernel includes, `hip_runtime.h`: `__device__`, `__global__`, `__shared__`, `threadIdx`, `blockIdx`, `__shfl_up`, `__shfl_down`, `__fmaf_rn`, `min`, `max`, `float4`. |
 | `emulator/warp_launch.*` | Runs a kernel as blocks of one warp each; the schedules; the shuffle exchange. |
 | `emulator/logical_thread_fibers.*` | The 64 logical threads of a warp, as fibers (one runs at a time). |
 | `emulator/tracked_float.*` | `TrackedFloat`: a float that knows whether it is initialised and reports every access. |

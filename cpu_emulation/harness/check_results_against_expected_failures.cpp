@@ -26,59 +26,59 @@
 namespace
 {
 
-struct ExpectedFailure
-{
-  std::string test_id_pattern; // shell-style wildcards, matched against the whole test id
-  std::string issue_id;
-  int line_number = 0;
-  int matching_test_count = 0;
-};
+  struct ExpectedFailure
+  {
+    std::string test_id_pattern; // shell-style wildcards, matched against the whole test id
+    std::string issue_id;
+    int line_number = 0;
+    int matching_test_count = 0;
+  };
 
-std::vector<std::string> split_at_tabs(const std::string &line)
-{
-  std::vector<std::string> fields;
-  std::stringstream stream(line);
-  std::string field;
-  while (std::getline(stream, field, '\t'))
+  std::vector<std::string> split_at_tabs(const std::string &line)
   {
-    fields.push_back(field);
-  }
-  return fields;
-}
-
-// Each non-comment line: <test id pattern> <whitespace> <issue id>
-bool read_expected_failures(const std::string &file_name, std::vector<ExpectedFailure> &expected_failures)
-{
-  std::ifstream file(file_name);
-  if (!file)
-  {
-    std::cerr << "Error: cannot read " << file_name << "\n";
-    return false;
-  }
-  std::string line;
-  int line_number = 0;
-  while (std::getline(file, line))
-  {
-    line_number += 1;
-    const std::string without_comment = line.substr(0, line.find('#'));
-    std::stringstream stream(without_comment);
-    ExpectedFailure expected_failure;
-    std::string unexpected_extra_word;
-    if (!(stream >> expected_failure.test_id_pattern))
+    std::vector<std::string> fields;
+    std::stringstream stream(line);
+    std::string field;
+    while (std::getline(stream, field, '\t'))
     {
-      continue; // blank or comment-only line
+      fields.push_back(field);
     }
-    if (!(stream >> expected_failure.issue_id) || (stream >> unexpected_extra_word))
+    return fields;
+  }
+
+  // Each non-comment line: <test id pattern> <whitespace> <issue id>
+  bool read_expected_failures(const std::string &file_name, std::vector<ExpectedFailure> &expected_failures)
+  {
+    std::ifstream file(file_name);
+    if (!file)
     {
-      std::cerr << "Error: " << file_name << ":" << line_number
-                << ": expected '<test id pattern> <issue id>', got: " << line << "\n";
+      std::cerr << "Error: cannot read " << file_name << "\n";
       return false;
     }
-    expected_failure.line_number = line_number;
-    expected_failures.push_back(expected_failure);
+    std::string line;
+    int line_number = 0;
+    while (std::getline(file, line))
+    {
+      line_number += 1;
+      const std::string without_comment = line.substr(0, line.find('#'));
+      std::stringstream stream(without_comment);
+      ExpectedFailure expected_failure;
+      std::string unexpected_extra_word;
+      if (!(stream >> expected_failure.test_id_pattern))
+      {
+        continue; // blank or comment-only line
+      }
+      if (!(stream >> expected_failure.issue_id) || (stream >> unexpected_extra_word))
+      {
+        std::cerr << "Error: " << file_name << ":" << line_number
+                  << ": expected '<test id pattern> <issue id>', got: " << line << "\n";
+        return false;
+      }
+      expected_failure.line_number = line_number;
+      expected_failures.push_back(expected_failure);
+    }
+    return true;
   }
-  return true;
-}
 
 } // namespace
 

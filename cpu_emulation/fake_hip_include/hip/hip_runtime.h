@@ -26,9 +26,9 @@
 // shared, but it is neither reset per block nor bounds-checked.
 #define WARP_EMULATOR_JOIN_TOKENS_AFTER_EXPANSION(left, right) left##right
 #define WARP_EMULATOR_JOIN_TOKENS(left, right) WARP_EMULATOR_JOIN_TOKENS_AFTER_EXPANSION(left, right)
-#define __shared__                                                                                             \
+#define __shared__                                                                                               \
   static ::warp_emulator::SharedMemoryDeclarationMarker WARP_EMULATOR_JOIN_TOKENS(shared_memory_marker_on_line_, \
-                                                                                  __LINE__);                    \
+                                                                                  __LINE__);                     \
   static
 
 // Warp shuffles. Each call is a synchronisation point of the whole warp. The

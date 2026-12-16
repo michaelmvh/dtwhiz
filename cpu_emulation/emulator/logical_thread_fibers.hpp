@@ -15,31 +15,31 @@
 namespace warp_emulator
 {
 
-class LogicalThreadFibers
-{
-public:
-  // `thread_body` is what every logical thread executes; it can find out which
-  // thread it is from the launcher (threadIdx).
-  LogicalThreadFibers(int thread_count, std::function<void()> thread_body);
-  ~LogicalThreadFibers();
-  LogicalThreadFibers(const LogicalThreadFibers &) = delete;
-  LogicalThreadFibers &operator=(const LogicalThreadFibers &) = delete;
+  class LogicalThreadFibers
+  {
+  public:
+    // `thread_body` is what every logical thread executes; it can find out which
+    // thread it is from the launcher (threadIdx).
+    LogicalThreadFibers(int thread_count, std::function<void()> thread_body);
+    ~LogicalThreadFibers();
+    LogicalThreadFibers(const LogicalThreadFibers &) = delete;
+    LogicalThreadFibers &operator=(const LogicalThreadFibers &) = delete;
 
-  // Called by the launcher: runs the thread until it next suspends or its body returns.
-  void run_until_next_suspension(int thread_index);
-  bool has_finished(int thread_index) const;
+    // Called by the launcher: runs the thread until it next suspends or its body returns.
+    void run_until_next_suspension(int thread_index);
+    bool has_finished(int thread_index) const;
 
-  // The memory a thread's local variables live in.
-  const void *first_byte_of_stack(int thread_index) const;
-  static std::size_t byte_count_of_each_stack();
+    // The memory a thread's local variables live in.
+    const void *first_byte_of_stack(int thread_index) const;
+    static std::size_t byte_count_of_each_stack();
 
-  // Called from inside a thread body: hands control back to the launcher.
-  static void suspend_running_thread();
+    // Called from inside a thread body: hands control back to the launcher.
+    static void suspend_running_thread();
 
-private:
-  struct Implementation;
-  std::unique_ptr<Implementation> implementation_;
-};
+  private:
+    struct Implementation;
+    std::unique_ptr<Implementation> implementation_;
+  };
 
 } // namespace warp_emulator
 

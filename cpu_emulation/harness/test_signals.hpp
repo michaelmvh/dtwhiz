@@ -7,8 +7,8 @@
 
 struct TestSignals
 {
-  std::string name;                       // e.g. "random_float"
-  std::vector<float> reference;           // in its natural order
+  std::string name;                        // e.g. "random_float"
+  std::vector<float> reference;            // in its natural order
   std::vector<std::vector<float>> queries; // one per read
 };
 

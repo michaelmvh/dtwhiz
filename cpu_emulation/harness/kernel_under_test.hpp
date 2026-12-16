@@ -13,12 +13,12 @@ struct KernelUnderTest
   const char *variant_name; // "default", "no_ref_del", "debug" or "debug_no_ref_del"
 
   // The macros of the generated data_dims.hpp, by their names there.
-  int warp_size;        // WARP_SIZE: logical threads per block
-  int query_batch_size; // QUERY_BATCH_SIZE: query values (matrix rows) per query batch
-  int segment_size;     // SEGMENT_SIZE: reference values (matrix columns) per thread
-  int reference_length; // REF_LEN
-  int query_length;     // QUERY_LEN
-  int read_count;       // NUM_READS: one block per read
+  int warp_size;            // WARP_SIZE: logical threads per block
+  int query_batch_size;     // QUERY_BATCH_SIZE: query values (matrix rows) per query batch
+  int segment_size;         // SEGMENT_SIZE: reference values (matrix columns) per thread
+  int reference_length;     // REF_LEN
+  int query_length;         // QUERY_LEN
+  int read_count;           // NUM_READS: one block per read
   int reference_tile_size;  // REF_TILE_SIZE: reference values covered by one pass of the warp
   int reference_tile_count; // REF_BATCH
   int query_batch_count;    // QUERY_BATCH

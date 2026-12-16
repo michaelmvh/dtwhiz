@@ -5,66 +5,66 @@
 namespace
 {
 
-// SplitMix64, written out so that the test data does not depend on any
-// standard library's random number distributions.
-class ReproducibleRandomNumbers
-{
-public:
-  explicit ReproducibleRandomNumbers(std::uint64_t seed) : state_(seed) {}
-
-  std::uint64_t next()
+  // SplitMix64, written out so that the test data does not depend on any
+  // standard library's random number distributions.
+  class ReproducibleRandomNumbers
   {
-    state_ += 0x9E3779B97F4A7C15ull;
-    std::uint64_t mixed = state_;
-    mixed = (mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9ull;
-    mixed = (mixed ^ (mixed >> 27)) * 0x94D049BB133111EBull;
-    return mixed ^ (mixed >> 31);
-  }
+  public:
+    explicit ReproducibleRandomNumbers(std::uint64_t seed) : state_(seed) {}
 
-  // Uniform in [-2, 2). Built from 24 random bits, so the value is exact in float.
-  float next_float_between_minus_two_and_two()
-  {
-    const std::uint64_t twenty_four_bits = next() >> 40;
-    return static_cast<float>(twenty_four_bits) / 16777216.0f * 4.0f - 2.0f;
-  }
-
-  float next_zero_or_one() { return static_cast<float>(next() >> 63); }
-
-private:
-  std::uint64_t state_;
-};
-
-template <typename NextValue>
-TestSignals make_random_signals(const std::string &name, int reference_length, int query_length, int read_count,
-                                NextValue next_value)
-{
-  TestSignals signals;
-  signals.name = name;
-  for (int reference_index = 0; reference_index < reference_length; reference_index++)
-  {
-    signals.reference.push_back(next_value());
-  }
-  for (int read_index = 0; read_index < read_count; read_index++)
-  {
-    std::vector<float> query;
-    for (int query_index = 0; query_index < query_length; query_index++)
+    std::uint64_t next()
     {
-      query.push_back(next_value());
+      state_ += 0x9E3779B97F4A7C15ull;
+      std::uint64_t mixed = state_;
+      mixed = (mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9ull;
+      mixed = (mixed ^ (mixed >> 27)) * 0x94D049BB133111EBull;
+      return mixed ^ (mixed >> 31);
     }
-    signals.queries.push_back(query);
-  }
-  return signals;
-}
 
-TestSignals make_all_ones(const std::string &name, int reference_length, int query_length, int read_count)
-{
-  TestSignals signals;
-  signals.name = name;
-  signals.reference.assign(static_cast<std::size_t>(reference_length), 1.0f);
-  signals.queries.assign(static_cast<std::size_t>(read_count),
-                         std::vector<float>(static_cast<std::size_t>(query_length), 1.0f));
-  return signals;
-}
+    // Uniform in [-2, 2). Built from 24 random bits, so the value is exact in float.
+    float next_float_between_minus_two_and_two()
+    {
+      const std::uint64_t twenty_four_bits = next() >> 40;
+      return static_cast<float>(twenty_four_bits) / 16777216.0f * 4.0f - 2.0f;
+    }
+
+    float next_zero_or_one() { return static_cast<float>(next() >> 63); }
+
+  private:
+    std::uint64_t state_;
+  };
+
+  template <typename NextValue>
+  TestSignals make_random_signals(const std::string &name, int reference_length, int query_length, int read_count,
+                                  NextValue next_value)
+  {
+    TestSignals signals;
+    signals.name = name;
+    for (int reference_index = 0; reference_index < reference_length; reference_index++)
+    {
+      signals.reference.push_back(next_value());
+    }
+    for (int read_index = 0; read_index < read_count; read_index++)
+    {
+      std::vector<float> query;
+      for (int query_index = 0; query_index < query_length; query_index++)
+      {
+        query.push_back(next_value());
+      }
+      signals.queries.push_back(query);
+    }
+    return signals;
+  }
+
+  TestSignals make_all_ones(const std::string &name, int reference_length, int query_length, int read_count)
+  {
+    TestSignals signals;
+    signals.name = name;
+    signals.reference.assign(static_cast<std::size_t>(reference_length), 1.0f);
+    signals.queries.assign(static_cast<std::size_t>(read_count),
+                           std::vector<float>(static_cast<std::size_t>(query_length), 1.0f));
+    return signals;
+  }
 
 } // namespace
 

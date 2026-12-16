@@ -12,48 +12,48 @@
 namespace warp_emulator
 {
 
-struct Finding
-{
-  long occurrence_count = 0;
-  std::string first_example; // human-readable description of the first occurrence
-};
-
-// Findings keyed by identifier, e.g. "out_of_bounds_read/shared_memory".
-// Only the first occurrence of each identifier is described; the rest are counted.
-class FindingLog
-{
-public:
-  template <typename DescribeFirstExample>
-  void record_issue(const std::string &identifier, DescribeFirstExample describe_first_example)
+  struct Finding
   {
-    record(issues_, identifier, describe_first_example);
-  }
+    long occurrence_count = 0;
+    std::string first_example; // human-readable description of the first occurrence
+  };
 
-  template <typename DescribeFirstExample>
-  void record_note(const std::string &identifier, DescribeFirstExample describe_first_example)
+  // Findings keyed by identifier, e.g. "out_of_bounds_read/shared_memory".
+  // Only the first occurrence of each identifier is described; the rest are counted.
+  class FindingLog
   {
-    record(notes_, identifier, describe_first_example);
-  }
-
-  const std::map<std::string, Finding> &issues() const { return issues_; }
-  const std::map<std::string, Finding> &notes() const { return notes_; }
-
-private:
-  template <typename DescribeFirstExample>
-  static void record(std::map<std::string, Finding> &findings, const std::string &identifier,
-                     DescribeFirstExample describe_first_example)
-  {
-    Finding &finding = findings[identifier];
-    if (finding.occurrence_count == 0)
+  public:
+    template <typename DescribeFirstExample>
+    void record_issue(const std::string &identifier, DescribeFirstExample describe_first_example)
     {
-      finding.first_example = describe_first_example();
+      record(issues_, identifier, describe_first_example);
     }
-    finding.occurrence_count += 1;
-  }
 
-  std::map<std::string, Finding> issues_;
-  std::map<std::string, Finding> notes_;
-};
+    template <typename DescribeFirstExample>
+    void record_note(const std::string &identifier, DescribeFirstExample describe_first_example)
+    {
+      record(notes_, identifier, describe_first_example);
+    }
+
+    const std::map<std::string, Finding> &issues() const { return issues_; }
+    const std::map<std::string, Finding> &notes() const { return notes_; }
+
+  private:
+    template <typename DescribeFirstExample>
+    static void record(std::map<std::string, Finding> &findings, const std::string &identifier,
+                       DescribeFirstExample describe_first_example)
+    {
+      Finding &finding = findings[identifier];
+      if (finding.occurrence_count == 0)
+      {
+        finding.first_example = describe_first_example();
+      }
+      finding.occurrence_count += 1;
+    }
+
+    std::map<std::string, Finding> issues_;
+    std::map<std::string, Finding> notes_;
+  };
 
 } // namespace warp_emulator
 

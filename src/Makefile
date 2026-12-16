@@ -52,6 +52,10 @@ HOST_TEST_SANITIZER_FLAGS = -fsanitize=address,undefined -fno-sanitize-recover=a
 # uvx (from uv) downloads and runs exactly that version.
 CLANG_FORMAT ?= uvx clang-format@23.1.8
 FORMATTED_FILES = $(MAIN_FILE) include/*.hpp include/*.cpp $(HOST_TEST_FILE)
+# The CPU emulation of the kernel (../cpu_emulation) follows the same style.
+FORMATTED_FILES += ../cpu_emulation/emulator/*.hpp ../cpu_emulation/emulator/*.cpp \
+	../cpu_emulation/harness/*.hpp ../cpu_emulation/harness/*.cpp \
+	../cpu_emulation/fake_hip_include/hip/*.h ../cpu_emulation/fake_hip_include/hip/amd_detail/*.h
 
 # clang-tidy has to parse the HIP code exactly as hipcc does, so it is given hipcc's own
 # built-in headers (its "resource directory") and the ROCm install. Its major version

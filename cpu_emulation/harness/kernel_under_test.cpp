@@ -66,41 +66,41 @@ namespace FullDTW
 namespace
 {
 
-// The type arguments are those of the real launch in DTW.hpp, DTW<idx_t, val_t>
-// with idx_t = idxt, except that here val_t is also instantiated as TrackedFloat.
-void call_kernel_with_tracked_values(warp_emulator::TrackedFloat *ref, warp_emulator::TrackedFloat *query,
-                                     warp_emulator::TrackedFloat *dist, int num_entries,
-                                     warp_emulator::TrackedFloat *device_last_row,
-                                     [[maybe_unused]] warp_emulator::EmulatedFloat4 *debug_data)
-{
-  FullDTW::DTW<idxt, warp_emulator::TrackedFloat>(ref, query, dist, num_entries, device_last_row
+  // The type arguments are those of the real launch in DTW.hpp, DTW<idx_t, val_t>
+  // with idx_t = idxt, except that here val_t is also instantiated as TrackedFloat.
+  void call_kernel_with_tracked_values(warp_emulator::TrackedFloat *ref, warp_emulator::TrackedFloat *query,
+                                       warp_emulator::TrackedFloat *dist, int num_entries,
+                                       warp_emulator::TrackedFloat *device_last_row,
+                                       [[maybe_unused]] warp_emulator::EmulatedFloat4 *debug_data)
+  {
+    FullDTW::DTW<idxt, warp_emulator::TrackedFloat>(ref, query, dist, num_entries, device_last_row
 #ifdef HIP_DEBUG
-                                                  ,
-                                                  debug_data
+                                                    ,
+                                                    debug_data
 #endif
-  );
-}
+    );
+  }
 
-void call_kernel_with_plain_floats(float *ref, float *query, float *dist, int num_entries, float *device_last_row,
-                                   [[maybe_unused]] warp_emulator::EmulatedFloat4 *debug_data)
-{
-  FullDTW::DTW<idxt, value_ht>(ref, query, dist, num_entries, device_last_row
+  void call_kernel_with_plain_floats(float *ref, float *query, float *dist, int num_entries, float *device_last_row,
+                                     [[maybe_unused]] warp_emulator::EmulatedFloat4 *debug_data)
+  {
+    FullDTW::DTW<idxt, value_ht>(ref, query, dist, num_entries, device_last_row
 #ifdef HIP_DEBUG
-                               ,
-                               debug_data
+                                 ,
+                                 debug_data
 #endif
-  );
-}
+    );
+  }
 
 #ifdef NO_REF_DEL
-constexpr bool built_with_no_ref_del = true;
+  constexpr bool built_with_no_ref_del = true;
 #else
-constexpr bool built_with_no_ref_del = false;
+  constexpr bool built_with_no_ref_del = false;
 #endif
 #ifdef HIP_DEBUG
-constexpr bool built_with_hip_debug = true;
+  constexpr bool built_with_hip_debug = true;
 #else
-constexpr bool built_with_hip_debug = false;
+  constexpr bool built_with_hip_debug = false;
 #endif
 
 } // namespace

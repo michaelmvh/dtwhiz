@@ -41,119 +41,119 @@ std::vector<float> rearrange_reference_as_main_does(const std::vector<float> &re
 namespace
 {
 
-// How many values on each side of a tracked device buffer are watched for
-// out-of-bounds accesses.
-constexpr std::size_t guard_value_count = 4096;
+  // How many values on each side of a tracked device buffer are watched for
+  // out-of-bounds accesses.
+  constexpr std::size_t guard_value_count = 4096;
 
-// Device memory holding `element_count` elements, with a guard band of
-// elements the kernel must never touch on both sides. Elements start out
-// uninitialised for TrackedFloat (as on the GPU) and zero for float.
-template <typename Element>
-class DeviceBuffer
-{
-public:
-  DeviceBuffer(std::size_t element_count, std::size_t guard_element_count)
-      : element_count_(element_count), guard_element_count_(guard_element_count),
-        storage_(guard_element_count + element_count + guard_element_count)
+  // Device memory holding `element_count` elements, with a guard band of
+  // elements the kernel must never touch on both sides. Elements start out
+  // uninitialised for TrackedFloat (as on the GPU) and zero for float.
+  template <typename Element>
+  class DeviceBuffer
   {
-  }
-
-  Element *data() { return storage_.data() + guard_element_count_; }
-  std::size_t size() const { return element_count_; }
-  Element &operator[](std::size_t index) { return data()[index]; }
-
-private:
-  std::size_t element_count_;
-  std::size_t guard_element_count_;
-  std::vector<Element> storage_;
-};
-
-// The buffers src/main.cpp allocates on the device for one stream, and what it
-// uploads into them. Sizes follow main.cpp with its BLOCK_NUM (reads per
-// launch) replaced by this launch's read count, so the buffers are exactly as
-// large as the kernel is entitled to use:
-//   device_ref       REF_LEN                           the rearranged reference
-//   device_query     reads * QUERY_LEN + WARP_SIZE     queries, then WARP_SIZE zeros
-//   device_dist      reads                             not initialised
-//   device_last_row  reads * REF_LEN                   not initialised
-//   d_debug_data     reads * REF_LEN * QUERY_LEN       not initialised (HIP_DEBUG only)
-template <typename Value>
-struct DeviceBuffersOfOneLaunch
-{
-  DeviceBuffer<Value> reference;
-  DeviceBuffer<Value> queries;
-  DeviceBuffer<Value> distances;
-  DeviceBuffer<Value> last_rows;
-  DeviceBuffer<EmulatedFloat4> debug_matrix_cells;
-
-  DeviceBuffersOfOneLaunch(const KernelUnderTest &kernel, const TestSignals &signals, std::size_t guard_count)
-      : reference(static_cast<std::size_t>(kernel.reference_length), guard_count),
-        queries(static_cast<std::size_t>(kernel.read_count) * static_cast<std::size_t>(kernel.query_length) +
-                    static_cast<std::size_t>(kernel.warp_size),
-                guard_count),
-        distances(static_cast<std::size_t>(kernel.read_count), guard_count),
-        last_rows(static_cast<std::size_t>(kernel.read_count) * static_cast<std::size_t>(kernel.reference_length),
-                  guard_count),
-        debug_matrix_cells(kernel.records_debug_matrix
-                               ? static_cast<std::size_t>(kernel.read_count) *
-                                     static_cast<std::size_t>(kernel.reference_length) *
-                                     static_cast<std::size_t>(kernel.query_length)
-                               : 0,
-                           guard_count)
-  {
-    const std::vector<float> rearranged_reference =
-        rearrange_reference_as_main_does(signals.reference, kernel.reference_tile_count, kernel.reference_tile_size,
-                                         kernel.segment_size, kernel.warp_size);
-    for (std::size_t index = 0; index < rearranged_reference.size(); index++)
+  public:
+    DeviceBuffer(std::size_t element_count, std::size_t guard_element_count)
+        : element_count_(element_count), guard_element_count_(guard_element_count),
+          storage_(guard_element_count + element_count + guard_element_count)
     {
-      reference[index] = Value(rearranged_reference[index]);
     }
 
-    std::size_t next_query_index = 0;
-    for (const std::vector<float> &query : signals.queries)
+    Element *data() { return storage_.data() + guard_element_count_; }
+    std::size_t size() const { return element_count_; }
+    Element &operator[](std::size_t index) { return data()[index]; }
+
+  private:
+    std::size_t element_count_;
+    std::size_t guard_element_count_;
+    std::vector<Element> storage_;
+  };
+
+  // The buffers src/main.cpp allocates on the device for one stream, and what it
+  // uploads into them. Sizes follow main.cpp with its BLOCK_NUM (reads per
+  // launch) replaced by this launch's read count, so the buffers are exactly as
+  // large as the kernel is entitled to use:
+  //   device_ref       REF_LEN                           the rearranged reference
+  //   device_query     reads * QUERY_LEN + WARP_SIZE     queries, then WARP_SIZE zeros
+  //   device_dist      reads                             not initialised
+  //   device_last_row  reads * REF_LEN                   not initialised
+  //   d_debug_data     reads * REF_LEN * QUERY_LEN       not initialised (HIP_DEBUG only)
+  template <typename Value>
+  struct DeviceBuffersOfOneLaunch
+  {
+    DeviceBuffer<Value> reference;
+    DeviceBuffer<Value> queries;
+    DeviceBuffer<Value> distances;
+    DeviceBuffer<Value> last_rows;
+    DeviceBuffer<EmulatedFloat4> debug_matrix_cells;
+
+    DeviceBuffersOfOneLaunch(const KernelUnderTest &kernel, const TestSignals &signals, std::size_t guard_count)
+        : reference(static_cast<std::size_t>(kernel.reference_length), guard_count),
+          queries(static_cast<std::size_t>(kernel.read_count) * static_cast<std::size_t>(kernel.query_length) +
+                      static_cast<std::size_t>(kernel.warp_size),
+                  guard_count),
+          distances(static_cast<std::size_t>(kernel.read_count), guard_count),
+          last_rows(static_cast<std::size_t>(kernel.read_count) * static_cast<std::size_t>(kernel.reference_length),
+                    guard_count),
+          debug_matrix_cells(kernel.records_debug_matrix
+                                 ? static_cast<std::size_t>(kernel.read_count) *
+                                       static_cast<std::size_t>(kernel.reference_length) *
+                                       static_cast<std::size_t>(kernel.query_length)
+                                 : 0,
+                             guard_count)
     {
-      for (const float query_value : query)
+      const std::vector<float> rearranged_reference =
+          rearrange_reference_as_main_does(signals.reference, kernel.reference_tile_count, kernel.reference_tile_size,
+                                           kernel.segment_size, kernel.warp_size);
+      for (std::size_t index = 0; index < rearranged_reference.size(); index++)
       {
-        queries[next_query_index++] = Value(query_value);
+        reference[index] = Value(rearranged_reference[index]);
+      }
+
+      std::size_t next_query_index = 0;
+      for (const std::vector<float> &query : signals.queries)
+      {
+        for (const float query_value : query)
+        {
+          queries[next_query_index++] = Value(query_value);
+        }
+      }
+      // COPIED FROM src/main.cpp ("Pad the remaining WARP_SIZE elements with
+      // zeros"): the kernel reads up to WARP_SIZE values past the last query.
+      for (int i = 0; i < kernel.warp_size; i++)
+      {
+        queries[next_query_index++] = Value(0.0f);
       }
     }
-    // COPIED FROM src/main.cpp ("Pad the remaining WARP_SIZE elements with
-    // zeros"): the kernel reads up to WARP_SIZE values past the last query.
-    for (int i = 0; i < kernel.warp_size; i++)
-    {
-      queries[next_query_index++] = Value(0.0f);
-    }
-  }
-};
+  };
 
-KernelOutputValue output_value_of(const TrackedFloat &tracked)
-{
-  return KernelOutputValue{tracked.raw_value(), tracked.is_initialised()};
-}
-
-std::vector<MatrixCellSeenByKernel> collect_debug_matrix_cells(DeviceBuffer<EmulatedFloat4> &device_cells)
-{
-  std::vector<MatrixCellSeenByKernel> cells(device_cells.size());
-  for (std::size_t index = 0; index < cells.size(); index++)
+  KernelOutputValue output_value_of(const TrackedFloat &tracked)
   {
-    // The order of the kernel's make_float4(cost here, left, top, diagonal).
-    const EmulatedFloat4 &device_cell = device_cells[index];
-    cells[index] = MatrixCellSeenByKernel{output_value_of(device_cell.x), output_value_of(device_cell.y),
-                                          output_value_of(device_cell.z), output_value_of(device_cell.w)};
+    return KernelOutputValue{tracked.raw_value(), tracked.is_initialised()};
   }
-  return cells;
-}
 
-warp_emulator::WarpLaunchSettings launch_settings_for(const KernelUnderTest &kernel,
-                                                      const warp_emulator::Schedule &schedule)
-{
-  // As DTW.hpp launches it: DTW<<<num_entries, WARP_SIZE>>>, one block per read.
-  warp_emulator::WarpLaunchSettings settings;
-  settings.warp_size = kernel.warp_size;
-  settings.block_count = kernel.read_count;
-  settings.schedule = schedule;
-  return settings;
-}
+  std::vector<MatrixCellSeenByKernel> collect_debug_matrix_cells(DeviceBuffer<EmulatedFloat4> &device_cells)
+  {
+    std::vector<MatrixCellSeenByKernel> cells(device_cells.size());
+    for (std::size_t index = 0; index < cells.size(); index++)
+    {
+      // The order of the kernel's make_float4(cost here, left, top, diagonal).
+      const EmulatedFloat4 &device_cell = device_cells[index];
+      cells[index] = MatrixCellSeenByKernel{output_value_of(device_cell.x), output_value_of(device_cell.y),
+                                            output_value_of(device_cell.z), output_value_of(device_cell.w)};
+    }
+    return cells;
+  }
+
+  warp_emulator::WarpLaunchSettings launch_settings_for(const KernelUnderTest &kernel,
+                                                        const warp_emulator::Schedule &schedule)
+  {
+    // As DTW.hpp launches it: DTW<<<num_entries, WARP_SIZE>>>, one block per read.
+    warp_emulator::WarpLaunchSettings settings;
+    settings.warp_size = kernel.warp_size;
+    settings.block_count = kernel.read_count;
+    settings.schedule = schedule;
+    return settings;
+  }
 
 } // namespace
 

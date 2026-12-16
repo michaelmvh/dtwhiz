@@ -5,7 +5,7 @@
 
 namespace
 {
-constexpr float infinity = std::numeric_limits<float>::infinity();
+  constexpr float infinity = std::numeric_limits<float>::infinity();
 }
 
 ReferenceAlignment::ReferenceAlignment(int reference_length, int query_length)

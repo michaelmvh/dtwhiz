@@ -28,18 +28,17 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 #define DTW_HPP
 #include <hip/hip_runtime.h>
 #include "datatypes.hpp"
+#include "dtw_kernel.hpp"
+
 namespace FullDTW
 {
 
-// The kernel lives in DTW.cpp and is included here on purpose, inside the namespace.
-#include "DTW.cpp" // NOLINT(bugprone-suspicious-include)
-
-  template <typename val_t, typename idx_t>
-
+  // Launches the kernel on `stream` for `read_count` reads: one block per read, and
+  // each block is exactly one warp (WARP_SIZE threads).
+  template <typename val_t>
   __host__ void distances(val_t *ref, val_t *query, val_t *dists,
-                          idx_t num_entries, hipStream_t stream,
+                          size_t read_count, hipStream_t stream,
                           val_t *device_last_row
-  // MQ Debugging
 #ifdef HIP_DEBUG
                           ,
                           float4 *d_debug_data
@@ -47,9 +46,9 @@ namespace FullDTW
   )
   {
     // <<<grid_dim, block_dim, shared_mem, stream>>>
-    // so, num_entries number of blocks per grid, and WARP_SIZE threads per block
-    DTW<idx_t, val_t><<<static_cast<uint32_t>(num_entries), WARP_SIZE, 0, stream>>>(
-        ref, query, dists, num_entries, device_last_row
+    // so, read_count number of blocks per grid, and WARP_SIZE threads per block
+    DTW<val_t><<<static_cast<uint32_t>(read_count), WARP_SIZE, 0, stream>>>(
+        ref, query, dists, device_last_row
 #ifdef HIP_DEBUG
         ,
         d_debug_data

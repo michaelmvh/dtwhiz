@@ -1,6 +1,6 @@
 # CPU emulation tests of the DTW kernel
 
-The DTW kernel (`src/include/DTW.cpp`) only runs on an AMD GPU. This directory
+The DTW kernel (`src/include/dtw_kernel.hpp`) only runs on an AMD GPU. This directory
 compiles the **unmodified** kernel source with an ordinary host compiler, runs
 it on a small emulator of one GPU warp, and compares everything it computes
 with a plain reference DTW. It needs no GPU, HIP or ROCm, so it runs on a
@@ -31,7 +31,7 @@ with Apple clang on arm64 macOS and with g++ and clang++ on x86-64 Ubuntu
 
 | Path | What it is |
 | --- | --- |
-| `fake_hip_include/hip/` | Stand-ins for the HIP headers the kernel includes: `__device__`, `__global__`, `__shared__`, `threadIdx`, `blockIdx`, `__shfl_up`, `__shfl_down`, `__fmaf_rn`, `min`, `max`, `float4`. |
+| `fake_hip_include/hip/` | A stand-in for the one HIP header the kernel includes, `hip_runtime.h`: `__device__`, `__global__`, `__shared__`, `threadIdx`, `blockIdx`, `__shfl_up`, `__shfl_down`, `__fmaf_rn`, `min`, `max`, `float4`. |
 | `emulator/warp_launch.*` | Runs a kernel as blocks of one warp each; the schedules; the shuffle exchange. |
 | `emulator/logical_thread_fibers.*` | The 64 logical threads of a warp, as fibers (one runs at a time). |
 | `emulator/tracked_float.*` | `TrackedFloat`: a float that knows whether it is initialised and reports every access. |
@@ -52,7 +52,7 @@ with Apple clang on arm64 macOS and with g++ and clang++ on x86-64 Ubuntu
 ## The emulation model
 
 **Blocks and threads.** `DTW.hpp` launches the kernel as
-`DTW<<<num_entries, WARP_SIZE>>>`: one block per read, and each block is exactly
+`DTW<<<read_count, WARP_SIZE>>>`: one block per read, and each block is exactly
 one warp of 64 threads. The emulator runs the blocks one after another. For
 each block it creates 64 *logical threads*, each of which calls the real kernel
 function with its own `threadIdx.x`. The logical threads are fibers: each has
@@ -135,7 +135,7 @@ A test is one **shape**, one **build variant** and one **data set**; its id is
 `<shape>/<variant>/<data set>`.
 
 * Shapes are named `tiles<T>_batches<B>_segment<S>_batchsize<Q>_reads<N>`:
-  `T` reference tiles (`REF_BATCH`), `B` query batches (`QUERY_BATCH`),
+  `T` reference tiles (`REF_TILE_COUNT`), `B` query batches (`QUERY_BATCH_COUNT`),
   `SEGMENT_SIZE` `S`, `QUERY_BATCH_SIZE` `Q`, `N` reads. The list is at the top
   of the `Makefile`: the sweep tiles {1,2,5} x batches {1,2,5} x segment
   {1,2,3,4,8} (which contains reference 2560 / query 320 / segment 8), shapes
@@ -211,7 +211,7 @@ At the time of writing the list has three groups (details in the file):
 * **Arithmetic** is the host's IEEE float arithmetic with `fmaf` and `fminf`.
   These are the operations HIP documents for `__fmaf_rn` and `min`, but the
   GPU's own code generation (for example its contraction of expressions that
-  do not go through the FMA macros) is not reproduced.
+  do not go through `__fmaf_rn`) is not reproduced.
 * **Out-of-bounds accesses** are recognised within 4096 values of a buffer.
   Further away, a tracked access looks like a local variable; the sanitizer
   build is the backstop for those.
@@ -249,7 +249,6 @@ clang-tidy exemptions, each written where it applies:
 | `readability-magic-numbers` off | `harness/.clang-tidy`, so for the tests only | Test inputs and expected values are literal numbers on purpose, as in `src/host_tests`. |
 | `NOLINT(bugprone-reserved-identifier)` | `fake_hip_include/hip/hip_runtime.h`, and `__fmaf_rn` in `emulator/tracked_float.hpp` | `__shared__`, `__shfl_up`, `__fmaf_rn`, ... are HIP's names; the kernel uses them. |
 | `NOLINT(readability-magic-numbers)` | the random number generator in `emulator/warp_launch.cpp` | The constants are those of the published SplitMix64 algorithm. |
-| `NOLINT(bugprone-suspicious-include)` | `#include "DTW.cpp"` in `harness/kernel_under_test.cpp` | Including the kernel source is the point; `src/include/DTW.hpp` has the same line. |
 
 ## Compiler warnings
 

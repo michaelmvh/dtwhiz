@@ -1,11 +1,11 @@
-// Compiles the UNMODIFIED kernel source (src/include/DTW.cpp) for the CPU warp
+// Compiles the UNMODIFIED kernel source (src/include/dtw_kernel.hpp) for the CPU warp
 // emulator. Built once per test shape and build variant; the Makefile supplies
 //   * a data_dims.hpp generated for the shape, on the include path;
 //   * -DHIP_DEBUG and/or -DNO_REF_DEL for the variant;
 //   * EXPECTED_... macros restating the shape, and the two names below.
 
 // Special case: the generated data_dims.hpp is included first. The kernel
-// includes "data_dims.hpp" itself, and the compiler would look next to DTW.cpp
+// includes "data_dims.hpp" itself, and the compiler would look next to dtw_kernel.hpp
 // first, where a stale copy from a real GPU build may lie. Both copies use the
 // same include guard, so whichever is included first wins.
 #include "data_dims.hpp"
@@ -29,55 +29,40 @@ static_assert(referenceHoldsAtLeastOneTile(REF_LEN, SEGMENT_SIZE, WARP_SIZE) &&
                   referenceLengthIsWholeNumberOfTiles(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
               "REF_LEN must be a multiple of WARP_SIZE * SEGMENT_SIZE");
 
-// What src/main.cpp and src/include/DTW.hpp include before the kernel.
-#include <cmath>
-#include <cstdint>
-
-#include <hip/hip_runtime.h>
-
-#include "common.hpp"
-#include "datatypes.hpp"
-
-#include <hip/amd_detail/host_defines.h>
-#include <hip/hip_cooperative_groups.h>
-
 // The kernel source is compiled with the same warnings, as errors, as the rest
 // of this directory. The one relaxation, for g++ only, is in the Makefile.
-
-// As in src/include/DTW.hpp, which cannot itself be compiled here because it
-// launches the kernel with HIP's `<<< >>>` syntax.
-namespace FullDTW
-{
-#include "DTW.cpp" // NOLINT(bugprone-suspicious-include): on purpose, as DTW.hpp does
-} // namespace FullDTW
+// The header includes what it needs itself; <hip/...> resolves to the stand-ins
+// in ../fake_hip_include. (src/include/DTW.hpp, which launches the kernel on a
+// GPU, cannot be compiled here because of HIP's `<<< >>>` launch syntax.)
+#include "dtw_kernel.hpp"
 
 #include "harness/kernel_under_test.hpp"
 
 namespace
 {
 
-  // The type arguments are those of the real launch in DTW.hpp, DTW<idx_t, val_t>
-  // with idx_t = idxt, except that here val_t is also instantiated as TrackedFloat.
+  // The real launch in DTW.hpp instantiates the kernel as DTW<val_t> with val_t = value_t
+  // (float). Here it is also instantiated with TrackedFloat.
   void call_kernel_with_tracked_values(warp_emulator::TrackedFloat *ref, warp_emulator::TrackedFloat *query,
-                                       warp_emulator::TrackedFloat *dist, int num_entries,
+                                       warp_emulator::TrackedFloat *dist,
                                        warp_emulator::TrackedFloat *device_last_row,
                                        [[maybe_unused]] warp_emulator::EmulatedFloat4 *debug_data)
   {
-    FullDTW::DTW<idxt, warp_emulator::TrackedFloat>(ref, query, dist, num_entries, device_last_row
+    FullDTW::DTW<warp_emulator::TrackedFloat>(ref, query, dist, device_last_row
 #ifdef HIP_DEBUG
-                                                    ,
-                                                    debug_data
+                                              ,
+                                              debug_data
 #endif
     );
   }
 
-  void call_kernel_with_plain_floats(float *ref, float *query, float *dist, int num_entries, float *device_last_row,
+  void call_kernel_with_plain_floats(float *ref, float *query, float *dist, float *device_last_row,
                                      [[maybe_unused]] warp_emulator::EmulatedFloat4 *debug_data)
   {
-    FullDTW::DTW<idxt, value_ht>(ref, query, dist, num_entries, device_last_row
+    FullDTW::DTW<value_t>(ref, query, dist, device_last_row
 #ifdef HIP_DEBUG
-                                 ,
-                                 debug_data
+                          ,
+                          debug_data
 #endif
     );
   }
@@ -105,8 +90,8 @@ const KernelUnderTest kernel_under_test = {
     .query_length = QUERY_LEN,
     .read_count = NUM_READS,
     .reference_tile_size = REF_TILE_SIZE,
-    .reference_tile_count = REF_BATCH,
-    .query_batch_count = QUERY_BATCH,
+    .reference_tile_count = REF_TILE_COUNT,
+    .query_batch_count = QUERY_BATCH_COUNT,
     .forbids_reference_deletion = built_with_no_ref_del,
     .records_debug_matrix = built_with_hip_debug,
     .call_with_tracked_values = &call_kernel_with_tracked_values,

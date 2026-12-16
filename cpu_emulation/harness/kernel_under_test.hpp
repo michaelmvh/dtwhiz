@@ -20,8 +20,8 @@ struct KernelUnderTest
   int query_length;         // QUERY_LEN
   int read_count;           // NUM_READS: one block per read
   int reference_tile_size;  // REF_TILE_SIZE: reference values covered by one pass of the warp
-  int reference_tile_count; // REF_BATCH
-  int query_batch_count;    // QUERY_BATCH
+  int reference_tile_count; // REF_TILE_COUNT
+  int query_batch_count;    // QUERY_BATCH_COUNT
 
   bool forbids_reference_deletion; // built with NO_REF_DEL
   bool records_debug_matrix;       // built with HIP_DEBUG
@@ -29,13 +29,13 @@ struct KernelUnderTest
   // Each runs the kernel function for the logical thread the emulator has
   // currently selected. `debug_data` is ignored unless records_debug_matrix.
   void (*call_with_tracked_values)(warp_emulator::TrackedFloat *ref, warp_emulator::TrackedFloat *query,
-                                   warp_emulator::TrackedFloat *dist, int num_entries,
+                                   warp_emulator::TrackedFloat *dist,
                                    warp_emulator::TrackedFloat *device_last_row,
                                    warp_emulator::EmulatedFloat4 *debug_data);
   // The instantiation the real program uses (val_t = float). It has none of
   // the TrackedFloat checks, so the harness only runs it as a cross-check
   // after the tracked run has shown that the kernel stays inside its buffers.
-  void (*call_with_plain_floats)(float *ref, float *query, float *dist, int num_entries, float *device_last_row,
+  void (*call_with_plain_floats)(float *ref, float *query, float *dist, float *device_last_row,
                                  warp_emulator::EmulatedFloat4 *debug_data);
 };
 

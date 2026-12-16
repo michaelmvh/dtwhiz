@@ -126,7 +126,7 @@ namespace
   warp_emulator::WarpLaunchSettings launch_settings_for(const KernelUnderTest &kernel,
                                                         const warp_emulator::Schedule &schedule)
   {
-    // As DTW.hpp launches it: DTW<<<num_entries, WARP_SIZE>>>, one block per read.
+    // As DTW.hpp launches it: DTW<<<read_count, WARP_SIZE>>>, one block per read.
     warp_emulator::WarpLaunchSettings settings;
     settings.warp_size = kernel.warp_size;
     settings.block_count = kernel.read_count;
@@ -159,7 +159,7 @@ KernelRunResult run_kernel_with_tracked_values(const KernelUnderTest &kernel, co
       warp_emulator::launch_emulated_kernel(launch_settings_for(kernel, schedule), memory_checker, [&]
                                             { kernel.call_with_tracked_values(
                                                   buffers.reference.data(), buffers.queries.data(),
-                                                  buffers.distances.data(), kernel.read_count,
+                                                  buffers.distances.data(),
                                                   buffers.last_rows.data(), buffers.debug_matrix_cells.data()); });
 
   KernelRunResult result;
@@ -194,7 +194,7 @@ KernelRunResult run_kernel_with_plain_floats(const KernelUnderTest &kernel, cons
       warp_emulator::launch_emulated_kernel(launch_settings_for(kernel, schedule), memory_checker, [&]
                                             { kernel.call_with_plain_floats(
                                                   buffers.reference.data(), buffers.queries.data(),
-                                                  buffers.distances.data(), kernel.read_count,
+                                                  buffers.distances.data(),
                                                   buffers.last_rows.data(), buffers.debug_matrix_cells.data()); });
 
   KernelRunResult result;

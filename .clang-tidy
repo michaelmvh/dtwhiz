@@ -51,6 +51,6 @@ Checks: >
 # readability-uppercase-literal-suffix
 #   Would turn every 0.0f into 0.0F.
 WarningsAsErrors: '*'
-# Check our headers too (DTW.cpp is included as one). ROCm and standard library
+# Check our headers too (the kernel, dtw_kernel.hpp, is one). ROCm and standard library
 # headers are system headers and are skipped regardless.
 HeaderFilterRegex: '.*'

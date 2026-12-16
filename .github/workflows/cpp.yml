@@ -29,8 +29,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The kernel has #if branches on the number of reference tiles (REF_BATCH),
-        # the number of query batches (QUERY_BATCH) and on SEGMENT_SIZE being 1, odd
+        # The kernel has #if branches on the number of reference tiles (REF_TILE_COUNT),
+        # the number of query batches (QUERY_BATCH_COUNT) and on SEGMENT_SIZE being 1, odd
         # or even, so no single shape compiles all of it. A reference tile is
         # 64 * SEGMENT_SIZE long. Together these shapes compile every branch.
         shape:

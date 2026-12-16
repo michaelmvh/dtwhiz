@@ -63,7 +63,7 @@ static_assert(queryLengthIsWholeNumberOfQueryBatches(QUERY_LEN, QUERY_BATCH_SIZE
 static_assert(queryBatchSizeIsWholeNumberOfWarps(QUERY_BATCH_SIZE, WARP_SIZE),
               "QUERY_BATCH_SIZE is not a multiple of WARP_SIZE. The kernel loads query values WARP_SIZE at a time and would read past the end of the query buffer");
 static_assert(referenceHoldsAtLeastOneTile(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
-              "REF_BATCH <= 0: REF_LEN is smaller than one tile of REF_TILE_SIZE = SEGMENT_SIZE * WARP_SIZE values. Check REF_LEN and SEGMENT_SIZE");
+              "REF_TILE_COUNT <= 0: REF_LEN is smaller than one tile of REF_TILE_SIZE = SEGMENT_SIZE * WARP_SIZE values. Check REF_LEN and SEGMENT_SIZE");
 static_assert(referenceLengthIsWholeNumberOfTiles(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
               "REF_LEN is not divisible by REF_TILE_SIZE = SEGMENT_SIZE * WARP_SIZE. Check REF_LEN, SEGMENT_SIZE, and WARP_SIZE");
 
@@ -104,14 +104,14 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   printf("WARP_SIZE=%0d\n", WARP_SIZE);
 #endif
   // Storage on host (CPU) and device (GPU)
-  value_ht *host_ref;                    // Reference squiggle on CPU
-  value_ht *temp_host_ref;               // Reference will be temporarily stored here, prior to memory coalescing
-  value_ht *host_query;                  // Queries on CPU
-  value_ht *host_dist;                   // distance results on CPU
-  value_ht *device_ref;                  // One reference across all streams
-  value_ht *device_query[STREAM_NUM];    // One device_query per stream
-  value_ht *device_dist[STREAM_NUM];     // One device_dist (distance results) per stream
-  value_ht *device_last_row[STREAM_NUM]; // Last row of sub-matrix (one per stream)
+  value_t *host_ref;                    // Reference squiggle on CPU
+  value_t *temp_host_ref;               // Reference will be temporarily stored here, prior to memory coalescing
+  value_t *host_query;                  // Queries on CPU
+  value_t *host_dist;                   // distance results on CPU
+  value_t *device_ref;                  // One reference across all streams
+  value_t *device_query[STREAM_NUM];    // One device_query per stream
+  value_t *device_dist[STREAM_NUM];     // One device_dist (distance results) per stream
+  value_t *device_last_row[STREAM_NUM]; // Last row of sub-matrix (one per stream)
 // MQ Debugging
 #ifdef HIP_DEBUG
   float4 *host_debug_data; // On the host side
@@ -123,21 +123,20 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   // ~~~
   TIMERSTART(malloc)
   // On the host:
-  // MQ: value_ht or raw_t...?
-  ASSERT(hipHostMalloc(&host_ref, sizeof(value_ht) * reference_length));
-  ASSERT(hipHostMalloc(&temp_host_ref, sizeof(value_ht) * reference_length));
-  ASSERT(hipHostMalloc(&host_query, sizeof(value_ht) * (query_value_count + warp_size)));
-  ASSERT(hipHostMalloc(&host_dist, sizeof(value_ht) * number_of_reads));
+  ASSERT(hipHostMalloc(&host_ref, sizeof(value_t) * reference_length));
+  ASSERT(hipHostMalloc(&temp_host_ref, sizeof(value_t) * reference_length));
+  ASSERT(hipHostMalloc(&host_query, sizeof(value_t) * (query_value_count + warp_size)));
+  ASSERT(hipHostMalloc(&host_dist, sizeof(value_t) * number_of_reads));
 #ifdef HIP_DEBUG
   ASSERT(hipHostMalloc(&host_debug_data, sizeof(float4) * matrix_cells_per_read * number_of_reads));
 #endif
   // On the device:
-  ASSERT(hipMalloc(&device_ref, sizeof(value_ht) * reference_length));
+  ASSERT(hipMalloc(&device_ref, sizeof(value_t) * reference_length));
   for (size_t stream_id = 0; stream_id < stream_count; stream_id++)
   {
-    ASSERT(hipMalloc(&device_query[stream_id], (sizeof(value_ht) * (reads_per_stream * query_length + warp_size))));
-    ASSERT(hipMalloc(&device_dist[stream_id], (sizeof(value_ht) * reads_per_stream)));
-    ASSERT(hipMalloc(&device_last_row[stream_id], (sizeof(value_ht) * (reference_length * reads_per_stream))));
+    ASSERT(hipMalloc(&device_query[stream_id], (sizeof(value_t) * (reads_per_stream * query_length + warp_size))));
+    ASSERT(hipMalloc(&device_dist[stream_id], (sizeof(value_t) * reads_per_stream)));
+    ASSERT(hipMalloc(&device_last_row[stream_id], (sizeof(value_t) * (reference_length * reads_per_stream))));
     // Create the stream (saving into global variable 'stream_var')
     ASSERT(hipStreamCreate(&stream_var[stream_id]));
 // MQ Debugging
@@ -216,7 +215,7 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   ASSERT(hipMemcpy(
       device_ref,
       &host_ref[0],
-      sizeof(value_ht) * reference_length, hipMemcpyHostToDevice));
+      sizeof(value_t) * reference_length, hipMemcpyHostToDevice));
 
   // Free the host memory
   ASSERT(hipHostFree(temp_host_ref));
@@ -261,17 +260,17 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
       ASSERT(hipMemcpyAsync(
           device_query[stream_id],
           &host_query[first_query_value_index],
-          (sizeof(value_ht) * (query_length * workload.read_count + warp_size)),
+          (sizeof(value_t) * (query_length * workload.read_count + warp_size)),
           hipMemcpyHostToDevice, stream_var[stream_id]));
 
       // Launch the kernel
-      distances<value_ht, idxt>(device_ref, device_query[stream_id],
-                                device_dist[stream_id], static_cast<idxt>(workload.read_count),
-                                stream_var[stream_id], device_last_row[stream_id]
+      distances<value_t>(device_ref, device_query[stream_id],
+                         device_dist[stream_id], workload.read_count,
+                         stream_var[stream_id], device_last_row[stream_id]
 // MQ Debugging
 #ifdef HIP_DEBUG
-                                ,
-                                d_debug_data[stream_id]
+                         ,
+                         d_debug_data[stream_id]
 #endif
       );
 
@@ -279,7 +278,7 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
       // Move device_dist to host_dist
       ASSERT(hipMemcpyAsync(
           &host_dist[workload.first_read_index],
-          device_dist[stream_id], (sizeof(value_ht) * workload.read_count),
+          device_dist[stream_id], (sizeof(value_t) * workload.read_count),
           hipMemcpyDeviceToHost, stream_var[stream_id]));
 
 #ifdef HIP_DEBUG
@@ -313,9 +312,9 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
             << "QUERY_LEN\t"
             << "REF_LEN\t"
             << "DTW-score\n";
-  for (index_t j = 0; j < NUM_READS; j++)
+  for (size_t read_index = 0; read_index < number_of_reads; read_index++)
   {
-    printf("%ld\t%d\t%d\t%.7f\n", j, QUERY_LEN, REF_LEN, static_cast<double>(host_dist[j]));
+    printf("%zu\t%d\t%d\t%.7f\n", read_index, QUERY_LEN, REF_LEN, static_cast<double>(host_dist[read_index]));
   }
   TIMERSTOP(print_results)
 

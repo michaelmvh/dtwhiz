@@ -41,7 +41,7 @@ $header_template
 END_OF_EXTRACTED_TEMPLATE")
 
 for required_macro in WARP_SIZE QUERY_BATCH_SIZE SEGMENT_SIZE REF_LEN QUERY_LEN NUM_READS \
-  REF_TILE_SIZE REF_BATCH QUERY_BATCH NUM_WAVES; do
+  REF_TILE_SIZE REF_TILE_COUNT QUERY_BATCH_COUNT NUM_WAVES; do
   if ! grep -q "^#define $required_macro " <<<"$header"; then
     echo "Error: the header extracted from $build_script does not define $required_macro" >&2
     exit 1

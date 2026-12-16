@@ -71,7 +71,7 @@ namespace FullDTW
                   val_t (&penalty_temp)[2], [[maybe_unused]] int query_batch
 #ifdef HIP_DEBUG
                   ,
-                  int wave, int thread_id, int block_id, int ref_batch, float4 *debug_data
+                  int wave, int thread_id, int block_id, int ref_tile, float4 *debug_data
 #endif
   )
   {
@@ -81,7 +81,7 @@ namespace FullDTW
     // Where this segment lies in the read's matrix: the row (query index) this thread
     // computes on this wave, and the column (reference index) of its first cell.
     const int row = query_batch * QUERY_BATCH_SIZE + wave - thread_id - 1;
-    const int first_column = ref_batch * REF_TILE_SIZE + thread_id * SEGMENT_SIZE;
+    const int first_column = ref_tile * REF_TILE_SIZE + thread_id * SEGMENT_SIZE;
     // The cost of the cell above the one being computed, saved before it is overwritten
     val_t penalty_top = penalty_here[0];
 #endif
@@ -138,7 +138,7 @@ namespace FullDTW
 
   template <typename val_t>
   __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
-                      // device_last_row is only used when QUERY_BATCH > 1
+                      // device_last_row is only used when QUERY_BATCH_COUNT > 1
                       [[maybe_unused]] val_t *device_last_row
 #ifdef HIP_DEBUG
                       ,
@@ -155,7 +155,7 @@ namespace FullDTW
     val_t penalty_here[SEGMENT_SIZE];
     val_t ref_segment[SEGMENT_SIZE];
 
-#if REF_BATCH > 1
+#if REF_TILE_COUNT > 1
     // used to store last col of matrix (when reference is broken up into batches)
     __shared__ val_t penalty_last_col[QUERY_BATCH_SIZE];
     // Initialized only so that the first shuffles below do not read an indeterminate value.
@@ -166,7 +166,7 @@ namespace FullDTW
 #endif
 
 #pragma unroll
-    for (int query_batch = 0; query_batch < QUERY_BATCH; query_batch++)
+    for (int query_batch = 0; query_batch < QUERY_BATCH_COUNT; query_batch++)
     {
       // ~~~~ Initialization ~~~~
       val_t penalty_left = INFINITY;
@@ -188,7 +188,7 @@ namespace FullDTW
       }
 
 // ~~~~ Special case initialization ~~~~
-#if QUERY_BATCH > 1
+#if QUERY_BATCH_COUNT > 1
       if (query_batch > 0)
       {
 #pragma unroll
@@ -262,7 +262,7 @@ namespace FullDTW
         }
         new_query_val = __shfl_down(new_query_val, 1);
 
-#if REF_BATCH > 1
+#if REF_TILE_COUNT > 1
         // Get the last column penalty from thread_id+1
         last_col_penalty_shuffled = __shfl_down(last_col_penalty_shuffled, 1);
         // If this is the last thread in the warp, use penalty_here[SEGMENT_SIZE - 1] instead
@@ -285,7 +285,7 @@ namespace FullDTW
       }
 
 // write last row to shared memory
-#if QUERY_BATCH > 1
+#if QUERY_BATCH_COUNT > 1
       for (int i = 0; i < SEGMENT_SIZE; i++)
       {
         device_last_row[block_id * REF_LEN + thread_id + i * WARP_SIZE] =
@@ -294,8 +294,8 @@ namespace FullDTW
 #endif
 
       // For all ref batches > 0, except the last one
-#if REF_BATCH > 1
-      for (int ref_batch = 1; ref_batch < REF_BATCH_MINUS_ONE; ref_batch++)
+#if REF_TILE_COUNT > 1
+      for (int ref_tile = 1; ref_tile < (REF_TILE_COUNT - 1); ref_tile++)
       {
         // Initialize penalties
         penalty_left = INFINITY;
@@ -312,7 +312,7 @@ namespace FullDTW
           for (int i = 0; i < SEGMENT_SIZE; i++)
           {
             penalty_here[i] =
-                device_last_row[block_id * REF_LEN + ref_batch * REF_TILE_SIZE +
+                device_last_row[block_id * REF_LEN + ref_tile * REF_TILE_SIZE +
                                 thread_id + i * WARP_SIZE];
           }
           penalty_diag = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
@@ -342,7 +342,7 @@ namespace FullDTW
         new_query_val = __shfl_down(new_query_val, 1);
         for (int i = 0; i < SEGMENT_SIZE; i++)
         {
-          ref_segment[i] = ref[ref_batch * REF_TILE_SIZE + thread_id + i * WARP_SIZE];
+          ref_segment[i] = ref[ref_tile * REF_TILE_SIZE + thread_id + i * WARP_SIZE];
         }
         // Calculate full matrix in wavefront parallel manner, multiple cells per thread
         for (int wave = 1; wave <= NUM_WAVES; wave++)
@@ -354,7 +354,7 @@ namespace FullDTW
                 penalty_here, penalty_diag, penalty_temp, query_batch
 #ifdef HIP_DEBUG
                 ,
-                wave, thread_id, block_id, ref_batch, debug_data
+                wave, thread_id, block_id, ref_tile, debug_data
 #endif
             );
             penalty_diag = penalty_left;
@@ -380,7 +380,7 @@ namespace FullDTW
           last_col_penalty_shuffled = __shfl_down(last_col_penalty_shuffled, 1);
           if (thread_id == WARP_SIZE_MINUS_ONE)
           {
-            last_col_penalty_shuffled = penalty_here[RESULT_REG];
+            last_col_penalty_shuffled = penalty_here[SEGMENT_SIZE - 1];
           }
           // If this wave is >= 2*warp-1, and is a multiple of WARP_SIZE_MINUS_ONE
           if ((wave >= TWICE_WARP_SIZE_MINUS_ONE) && ((wave & WARP_SIZE_MINUS_ONE) == WARP_SIZE_MINUS_ONE))
@@ -391,7 +391,7 @@ namespace FullDTW
           {
             // MQ: Changed from (wave - TWICE_WARP_SIZE_MINUS_ONE) to (wave - WARP_SIZE), differing from
             // the main branch, idk if still correct, but was getting out of bounds errors
-            penalty_last_col[(wave - WARP_SIZE)] = penalty_here[RESULT_REG];
+            penalty_last_col[(wave - WARP_SIZE)] = penalty_here[SEGMENT_SIZE - 1];
           }
 
           new_query_val = __shfl_down(new_query_val, 1);
@@ -403,10 +403,10 @@ namespace FullDTW
         }
 
 // write last row to smem
-#if QUERY_BATCH > 1
+#if QUERY_BATCH_COUNT > 1
         for (int i = 0; i < SEGMENT_SIZE; i++)
         {
-          device_last_row[block_id * REF_LEN + ref_batch * REF_TILE_SIZE +
+          device_last_row[block_id * REF_LEN + ref_tile * REF_TILE_SIZE +
                           thread_id + i * WARP_SIZE] = penalty_here[i];
         }
 #endif
@@ -430,7 +430,7 @@ namespace FullDTW
           penalty_here[i] =
               // device_last_row[block_id * REF_LEN + REF_LEN - REF_TILE_SIZE +
               //                 thread_id + i * WARP_SIZE];
-              device_last_row[block_id * REF_LEN + REF_BATCH_MINUS_ONE * REF_TILE_SIZE +
+              device_last_row[block_id * REF_LEN + (REF_TILE_COUNT - 1) * REF_TILE_SIZE +
                               thread_id + i * WARP_SIZE];
         }
         penalty_diag = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
@@ -459,7 +459,7 @@ namespace FullDTW
       for (int i = 0; i < SEGMENT_SIZE; i++)
       {
         ref_segment[i] =
-            ref[REF_BATCH_MINUS_ONE * REF_TILE_SIZE + thread_id + i * WARP_SIZE];
+            ref[(REF_TILE_COUNT - 1) * REF_TILE_SIZE + thread_id + i * WARP_SIZE];
       }
       // Calculate full matrix in wavefront parallel manner, multiple cells per thread
       for (int wave = 1; wave <= NUM_WAVES; wave++)
@@ -472,7 +472,7 @@ namespace FullDTW
               penalty_here, penalty_diag, penalty_temp, query_batch
 #ifdef HIP_DEBUG
               ,
-              wave, thread_id, block_id, REF_BATCH_MINUS_ONE, debug_data
+              wave, thread_id, block_id, (REF_TILE_COUNT - 1), debug_data
 #endif
           );
           // only update penalty_diag if you actually participated in the wave
@@ -505,7 +505,7 @@ namespace FullDTW
       }
 
       // write last row to smem
-#if QUERY_BATCH > 1
+#if QUERY_BATCH_COUNT > 1
       for (int i = 0; i < SEGMENT_SIZE; i++)
       {
         device_last_row[block_id * REF_LEN + REF_LEN - REF_TILE_SIZE + thread_id +
@@ -514,7 +514,7 @@ namespace FullDTW
 
       // for (int i = 0; i < SEGMENT_SIZE; i++)
       // {
-      //   device_last_row[block_id * REF_LEN + REF_BATCH_MINUS_ONE * REF_TILE_SIZE +
+      //   device_last_row[block_id * REF_LEN + (REF_TILE_COUNT - 1) * REF_TILE_SIZE +
       //                   thread_id + i * WARP_SIZE] = penalty_here[i];
       // }
 #endif

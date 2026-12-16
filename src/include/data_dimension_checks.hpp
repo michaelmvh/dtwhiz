@@ -30,7 +30,7 @@ constexpr bool queryBatchSizeIsWholeNumberOfWarps(long long query_batch_size, lo
 }
 
 // A reference tile is SEGMENT_SIZE values for each of the WARP_SIZE threads (REF_TILE_SIZE).
-// The reference must hold at least one tile (REF_BATCH >= 1).
+// The reference must hold at least one tile (REF_TILE_COUNT >= 1).
 constexpr bool referenceHoldsAtLeastOneTile(long long reference_length, long long segment_size, long long warp_size)
 {
   const long long tile_size = segment_size * warp_size;

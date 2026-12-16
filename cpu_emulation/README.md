@@ -135,7 +135,7 @@ A test is one **shape**, one **build variant** and one **data set**; its id is
 `<shape>/<variant>/<data set>`.
 
 * Shapes are named `tiles<T>_batches<B>_segment<S>_batchsize<Q>_reads<N>`:
-  `T` reference tiles (`REF_BATCH`), `B` query batches (`QUERY_BATCH`),
+  `T` reference tiles (`REF_TILE_COUNT`), `B` query batches (`QUERY_BATCH_COUNT`),
   `SEGMENT_SIZE` `S`, `QUERY_BATCH_SIZE` `Q`, `N` reads. The list is at the top
   of the `Makefile`: the sweep tiles {1,2,5} x batches {1,2,5} x segment
   {1,2,3,4,8} (which contains reference 2560 / query 320 / segment 8), shapes

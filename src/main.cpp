@@ -63,7 +63,7 @@ static_assert(queryLengthIsWholeNumberOfQueryBatches(QUERY_LEN, QUERY_BATCH_SIZE
 static_assert(queryBatchSizeIsWholeNumberOfWarps(QUERY_BATCH_SIZE, WARP_SIZE),
               "QUERY_BATCH_SIZE is not a multiple of WARP_SIZE. The kernel loads query values WARP_SIZE at a time and would read past the end of the query buffer");
 static_assert(referenceHoldsAtLeastOneTile(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
-              "REF_BATCH <= 0: REF_LEN is smaller than one tile of REF_TILE_SIZE = SEGMENT_SIZE * WARP_SIZE values. Check REF_LEN and SEGMENT_SIZE");
+              "REF_TILE_COUNT <= 0: REF_LEN is smaller than one tile of REF_TILE_SIZE = SEGMENT_SIZE * WARP_SIZE values. Check REF_LEN and SEGMENT_SIZE");
 static_assert(referenceLengthIsWholeNumberOfTiles(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
               "REF_LEN is not divisible by REF_TILE_SIZE = SEGMENT_SIZE * WARP_SIZE. Check REF_LEN, SEGMENT_SIZE, and WARP_SIZE");
 

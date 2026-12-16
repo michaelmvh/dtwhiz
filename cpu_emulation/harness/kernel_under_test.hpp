@@ -20,8 +20,8 @@ struct KernelUnderTest
   int query_length;         // QUERY_LEN
   int read_count;           // NUM_READS: one block per read
   int reference_tile_size;  // REF_TILE_SIZE: reference values covered by one pass of the warp
-  int reference_tile_count; // REF_BATCH
-  int query_batch_count;    // QUERY_BATCH
+  int reference_tile_count; // REF_TILE_COUNT
+  int query_batch_count;    // QUERY_BATCH_COUNT
 
   bool forbids_reference_deletion; // built with NO_REF_DEL
   bool records_debug_matrix;       // built with HIP_DEBUG

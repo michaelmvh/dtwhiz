@@ -1,9 +1,9 @@
 """Samples of DTWax's standard output, for the unit tests of the output parser.
 
 These were written out by hand from the print statements in src/main.cpp and
-the TIMERSTOP macro in src/include/hpc_helpers.hpp. They were NOT captured
-from a run on a GPU, so they show what the code says it prints, including the
-header line that names three columns above rows of four.
+the TIMERSTOP macro in src/include/hpc_helpers.hpp, with the four-column
+header line of the driver change on stack/05-driver-fixes. They were NOT
+captured from a run on a GPU, so they show what the code says it prints.
 """
 
 from test_utils import DataShape
@@ -18,7 +18,7 @@ NORMAL_BUILD_STDOUT = (
     "Issuing 3 reads (blocks) from base addr:0 to stream_id 0\n"
     "TIMING: 35.25 ms (concurrent_DTW_kernel_launch)\n"
     "Results:\n"
-    "QUERY_LEN\tREF_LEN\tDTW-score\n"
+    "read_index\tQUERY_LEN\tREF_LEN\tDTW-score\n"
     "0\t64\t128\t12.3456789\n"
     "1\t64\t128\t0.0000000\n"
     "2\t64\t128\t1234567.1250000\n"
@@ -53,7 +53,7 @@ DEBUG_BUILD_STDOUT = (
     "Issuing 2 reads (blocks) from base addr:0 to stream_id 0\n"
     "TIMING: 950.5 ms (concurrent_DTW_kernel_launch)\n"
     "Results:\n"
-    "QUERY_LEN\tREF_LEN\tDTW-score\n"
+    "read_index\tQUERY_LEN\tREF_LEN\tDTW-score\n"
     "0\t64\t64\t16.0000000\n"
     "1\t64\t64\t3.0000000\n"
     "TIMING: 0.03 ms (print_results)\n"

@@ -8,6 +8,9 @@ against it shows that the harness works; it shows nothing about the GPU kernel.
     fake_dtwax_main.py --fake-build-directory DIR --fake-binary main|main_debug
         [--fake-defect DEFECT] <reference_file> <query_file> [--query-format text|binary]
 
+As in the real binary, the option may stand anywhere and may be written
+`--query-format=text`.
+
 The part after the `--fake-...` options is DTWax's own interface: the
 reference file is one line of text, the query format defaults to binary, exit
 code 2 means a usage error and 1 an input error. Like the real binary it
@@ -56,11 +59,17 @@ def parse_dtwax_arguments(arguments: list[str]) -> tuple[Path, Path, str]:
     remaining_arguments = list(arguments)
     while remaining_arguments:
         argument = remaining_arguments.pop(0)
-        if argument == "--query-format":
-            if not remaining_arguments or remaining_arguments[0] not in QUERY_FORMATS:
+        if argument == "--query-format" or argument.startswith("--query-format="):
+            # Both spellings are accepted: `--query-format text` and `--query-format=text`.
+            if "=" in argument:
+                query_format = argument.split("=", maxsplit=1)[1]
+            elif remaining_arguments:
+                query_format = remaining_arguments.pop(0)
+            else:
+                query_format = ""
+            if query_format not in QUERY_FORMATS:
                 message = f"Error: --query-format needs 'text' or 'binary'.\n{usage}"
                 raise UsageError(message)
-            query_format = remaining_arguments.pop(0)
         elif argument.startswith("--"):
             message = f"Error: Unknown option '{argument}'.\n{usage}"
             raise UsageError(message)
@@ -195,7 +204,7 @@ def run(arguments: list[str]) -> int:
     print(f"Batch count: 1 num_reads:{num_reads}")
     print("TIMING: 0.3 ms (concurrent_DTW_kernel_launch)")
     print("Results:")
-    print("QUERY_LEN\tREF_LEN\tDTW-score")
+    print("read_index\tQUERY_LEN\tREF_LEN\tDTW-score")
     num_rows = (
         num_reads - 1 if fake_options.fake_defect == DEFECT_DROP_LAST_RESULT_ROW else num_reads
     )

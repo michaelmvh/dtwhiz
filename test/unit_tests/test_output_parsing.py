@@ -149,3 +149,14 @@ def test_a_debug_file_of_the_wrong_size_is_an_error(tmp_path: Path) -> None:
 
     with pytest.raises(test_utils.DTWaxError, match="holds 464 bytes, but 2 cost"):
         test_utils.read_debug_matrix(debug_file, ref_len=5, query_len=3, num_queries=2)
+
+
+def test_the_older_three_column_header_line_is_skipped_too() -> None:
+    """The header is recognised by not starting with a query number, whatever it names."""
+    stdout_with_old_header = samples.NORMAL_BUILD_STDOUT.replace(
+        "read_index\tQUERY_LEN\tREF_LEN\tDTW-score\n", "QUERY_LEN\tREF_LEN\tDTW-score\n"
+    )
+
+    output = test_utils.parse_dtwax_stdout(stdout_with_old_header, samples.NORMAL_BUILD_SHAPE)
+
+    assert output.scores == samples.NORMAL_BUILD_SCORES

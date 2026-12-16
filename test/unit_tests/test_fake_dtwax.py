@@ -93,6 +93,12 @@ def test_query_format_defaults_to_binary_and_text_is_read_when_stated(
     stated_text = _run(
         built_toolchain, reference_file, str(text_query_file), "--query-format", "text"
     )
+    # The option may come first and may be joined to its value with "=".
+    text_with_equals_sign_first = _run(
+        built_toolchain, "--query-format=text", reference_file, str(text_query_file)
+    )
+    assert text_with_equals_sign_first.returncode == 0
+    assert text_with_equals_sign_first.stdout == stated_text.stdout
 
     assert default_format.returncode == stated_binary.returncode == stated_text.returncode == 0
     assert default_format.stdout == stated_binary.stdout == stated_text.stdout
@@ -103,6 +109,7 @@ def test_query_format_defaults_to_binary_and_text_is_read_when_stated(
     "arguments_after_the_files",
     [
         ["--query-format", "json"],
+        ["--query-format=json"],
         ["--query-format"],
         ["--no-such-option"],
         ["a_third_file"],

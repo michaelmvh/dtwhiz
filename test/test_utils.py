@@ -48,6 +48,10 @@ FLOAT32_ROUND_TRIP_FORMAT = "{:.9g}"
 # The byte layout of a binary query file: little-endian 32-bit floats.
 BINARY_QUERY_DTYPE = np.dtype("<f4")
 
+# The number of GPU threads in a warp, which is 64 on AMD hardware. It is
+# WARP_SIZE in the generated src/include/data_dims.hpp.
+WARP_SIZE = 64
+
 # DTWax prints each score with seven decimal places (`%.7f`), so the printed
 # score can be half a unit of the seventh decimal away from the computed one.
 PRINTED_SCORE_ROUNDING = 0.5e-7
@@ -60,6 +64,10 @@ DEBUG_CHANNEL_NAMES = ("cost", "cost of the left neighbour", "cost above", "diag
 
 class DTWaxError(RuntimeError):
     """Building or running DTWax failed, or its output was not what the harness expects."""
+
+
+class InvalidShapeError(ValueError):
+    """A test asked for a data shape that DTWax cannot be built for."""
 
 
 class QueryFormat(enum.StrEnum):
@@ -77,13 +85,66 @@ class RunConfiguration:
 
     # There is deliberately no default: each test says how exact it expects DTWax to be.
     comparison_mode: ComparisonMode
-    # How many reference values each GPU thread processes per step (SEGMENT_SIZE).
     segment_size: int = 1
-    # How many query values are processed per pass over the reference (QUERY_BATCH_SIZE).
-    query_batch_size: int = 64
+    query_batch_size: int = WARP_SIZE
     # A thorough run uses the debug build and compares every cost matrix cell as well.
     thorough: bool = False
     query_format: QueryFormat = QueryFormat.BINARY
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class DataShape:
+    """The sizes that DTWax is compiled for: it can only read data of exactly this shape."""
+
+    ref_len: int
+    query_len: int
+    num_queries: int
+    # How many reference values each GPU thread processes per step (SEGMENT_SIZE).
+    segment_size: int = 1
+    # How many query values are processed per pass over the reference (QUERY_BATCH_SIZE).
+    query_batch_size: int = WARP_SIZE
+
+
+def data_shape_problems(shape: DataShape) -> list[str]:
+    """Return every reason why DTWax cannot process this shape; none if it can.
+
+    The kernel gives each of a warp's 64 threads `segment_size` reference
+    values and walks the query in batches, so the lengths have to divide
+    evenly. DTWax itself checks the first two rules below only at run time,
+    after a full build, and does not check that the query batch is whole warps.
+    """
+    sizes = dataclasses.asdict(shape)
+    problems = [
+        f"{name} must be at least 1, but is {size}" for name, size in sizes.items() if size < 1
+    ]
+    if problems:
+        # The divisibility rules below mean nothing for sizes that are not positive.
+        return problems
+
+    reference_tile_size = WARP_SIZE * shape.segment_size
+    if shape.ref_len % reference_tile_size != 0:
+        problems.append(
+            f"ref_len ({shape.ref_len}) must be a multiple of {WARP_SIZE} * segment_size "
+            f"({WARP_SIZE} * {shape.segment_size} = {reference_tile_size})"
+        )
+    if shape.query_batch_size % WARP_SIZE != 0:
+        problems.append(
+            f"query_batch_size ({shape.query_batch_size}) must be a multiple of {WARP_SIZE}"
+        )
+    if shape.query_len % shape.query_batch_size != 0:
+        problems.append(
+            f"query_len ({shape.query_len}) must be a multiple of "
+            f"query_batch_size ({shape.query_batch_size})"
+        )
+    return problems
+
+
+def validate_data_shape(shape: DataShape) -> None:
+    """Raise InvalidShapeError, naming every problem, if DTWax cannot process this shape."""
+    problems = data_shape_problems(shape)
+    if problems:
+        message = f"DTWax cannot be built for {shape}: " + "; ".join(problems) + "."
+        raise InvalidShapeError(message)
 
 
 @functools.cache
@@ -106,24 +167,28 @@ def output_directory() -> Path:
 
 def run_test(reference: Signal, queries: SignalBatch, configuration: RunConfiguration) -> bool:
     """Run DTWax and dtw-python on the same signals and report whether they agree."""
+    shape = DataShape(
+        ref_len=len(reference),
+        query_len=len(queries[0]),
+        num_queries=len(queries),
+        segment_size=configuration.segment_size,
+        query_batch_size=configuration.query_batch_size,
+    )
+    # Checked before anything is written or built, so a bad shape costs nothing.
+    validate_data_shape(shape)
     query_format = configuration.query_format
     ref_data_file, queries_data_file = write_data(reference, queries, query_format)
     # dtw-python is given what the files hold, which is what DTWax will read.
     reference_in_file = read_reference_data(ref_data_file)
-    queries_in_file = read_query_data(queries_data_file, query_format, query_len=len(queries[0]))
-    num_queries, query_len = queries_in_file.shape
-    ref_len = len(reference_in_file)
+    queries_in_file = read_query_data(queries_data_file, query_format, shape.query_len)
+    ref_len, query_len, num_queries = shape.ref_len, shape.query_len, shape.num_queries
     if configuration.comparison_mode is ComparisonMode.EXACT:
         score_comparison.require_exact_arithmetic(reference_in_file, queries_in_file)
 
     dtwax_scores, dtwax_stdout = launch_DTWax(
         ref_data_file,
         queries_data_file,
-        ref_len,
-        query_len,
-        num_queries,
-        configuration.segment_size,
-        configuration.query_batch_size,
+        shape,
         thorough=configuration.thorough,
         query_format=query_format,
     )
@@ -289,16 +354,11 @@ def write_data(
     return ref_data_file, query_data_file
 
 
-# The name matches the DTWax binary's own spelling, and eight parameters are
-# what the build script and the binary need between them.
-def launch_DTWax(  # noqa: N802, PLR0913, PLR0917
+# The name matches the DTWax binary's own spelling.
+def launch_DTWax(  # noqa: N802
     ref_data_file: Path,
     queries_data_file: Path,
-    ref_len: int,
-    query_len: int,
-    num_queries: int,
-    segment_size: int = 1,
-    query_batch_size: int = 64,
+    shape: DataShape,
     *,
     thorough: bool = False,
     query_format: QueryFormat,
@@ -306,21 +366,23 @@ def launch_DTWax(  # noqa: N802, PLR0913, PLR0917
     """Build DTWax for the given data shape, run it, and return its scores and output lines.
 
     A thorough run uses the debug build, which also writes every cost matrix to a file.
-    Raises DTWaxError if the build or the run fails.
+    Raises InvalidShapeError, before building, if DTWax cannot process the shape,
+    and DTWaxError if the build or the run fails.
     """
+    validate_data_shape(shape)
     build_script = SCRIPT_DIR.parent / "build" / "build_DTWax_v2.sh"
     build_command = [
         str(build_script),
         "-ref_len",
-        str(ref_len),
+        str(shape.ref_len),
         "-query_len",
-        str(query_len),
+        str(shape.query_len),
         "-num_reads",
-        str(num_queries),
+        str(shape.num_queries),
         "-segment_size",
-        str(segment_size),
+        str(shape.segment_size),
         "-query_batch_size",
-        str(query_batch_size),
+        str(shape.query_batch_size),
     ]
     if thorough:
         build_command.append("-debug")

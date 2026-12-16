@@ -186,11 +186,13 @@ def protein_lookup_test() -> bool:
         dtwax_scores, stdout = test_utils.launch_DTWax(
             squiggle_path,
             templates_path,
-            len(squiggle),
-            len(templates[0]),
-            len(templates),
-            segment_size=8,
-            query_batch_size=len(templates[0]),
+            test_utils.DataShape(
+                ref_len=len(squiggle),
+                query_len=len(templates[0]),
+                num_queries=len(templates),
+                segment_size=8,
+                query_batch_size=len(templates[0]),
+            ),
             query_format=test_utils.QueryFormat.BINARY,
         )
 
@@ -255,11 +257,13 @@ def performance_test() -> bool:
     _dtwax_scores, std_out = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
-        ref_len,
-        query_len,
-        num_queries,
-        segment_size,
-        query_batch_size,
+        test_utils.DataShape(
+            ref_len=ref_len,
+            query_len=query_len,
+            num_queries=num_queries,
+            segment_size=segment_size,
+            query_batch_size=query_batch_size,
+        ),
         query_format=test_utils.QueryFormat.BINARY,
     )
     for line in std_out:
@@ -289,10 +293,12 @@ def by_data_file_single_query() -> bool:
     _dtwax_scores, dtwax_stdout = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
-        len(reference),
-        len(queries[0]),
-        len(queries),
-        segment_size,
+        test_utils.DataShape(
+            ref_len=len(reference),
+            query_len=len(queries[0]),
+            num_queries=len(queries),
+            segment_size=segment_size,
+        ),
         thorough=True,
         query_format=test_utils.QueryFormat.BINARY,
     )
@@ -359,10 +365,12 @@ def by_data_file() -> bool:
     dtwax_scores, dtwax_stdout = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
-        len(reference),
-        len(queries[0]),
-        len(queries),
-        segment_size=2,
+        test_utils.DataShape(
+            ref_len=len(reference),
+            query_len=len(queries[0]),
+            num_queries=len(queries),
+            segment_size=2,
+        ),
         thorough=True,
         query_format=test_utils.QueryFormat.BINARY,
     )

@@ -28,11 +28,10 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 #define DTW_HPP
 #include <hip/hip_runtime.h>
 #include "datatypes.hpp"
+#include "dtw_kernel.hpp"
+
 namespace FullDTW
 {
-
-// The kernel lives in dtw_kernel.hpp and is included here on purpose, inside the namespace.
-#include "dtw_kernel.hpp"
 
   template <typename val_t, typename idx_t>
 

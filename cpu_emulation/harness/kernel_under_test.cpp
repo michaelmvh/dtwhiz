@@ -29,27 +29,12 @@ static_assert(referenceHoldsAtLeastOneTile(REF_LEN, SEGMENT_SIZE, WARP_SIZE) &&
                   referenceLengthIsWholeNumberOfTiles(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
               "REF_LEN must be a multiple of WARP_SIZE * SEGMENT_SIZE");
 
-// What src/main.cpp and src/include/DTW.hpp include before the kernel.
-#include <cmath>
-#include <cstdint>
-
-#include <hip/hip_runtime.h>
-
-#include "common.hpp"
-#include "datatypes.hpp"
-
-#include <hip/amd_detail/host_defines.h>
-#include <hip/hip_cooperative_groups.h>
-
 // The kernel source is compiled with the same warnings, as errors, as the rest
 // of this directory. The one relaxation, for g++ only, is in the Makefile.
-
-// As in src/include/DTW.hpp, which cannot itself be compiled here because it
-// launches the kernel with HIP's `<<< >>>` syntax.
-namespace FullDTW
-{
-#include "dtw_kernel.hpp" // inside the namespace, as DTW.hpp does
-} // namespace FullDTW
+// The header includes what it needs itself; <hip/...> resolves to the stand-ins
+// in ../fake_hip_include. (src/include/DTW.hpp, which launches the kernel on a
+// GPU, cannot be compiled here because of HIP's `<<< >>>` launch syntax.)
+#include "dtw_kernel.hpp"
 
 #include "harness/kernel_under_test.hpp"
 

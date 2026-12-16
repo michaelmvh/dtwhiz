@@ -22,7 +22,7 @@ jobs:
     # come from another repository (whose pushes do not run here).
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     name: ${{ matrix.compiler }}${{ matrix.sanitize == 1 && ', AddressSanitizer + UBSan' || '' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -30,7 +30,7 @@ jobs:
         compiler: [g++, clang++]
         sanitize: [0, 1]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
 
       - name: Show compiler version
         run: ${{ matrix.compiler }} --version

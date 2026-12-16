@@ -1,0 +1,16 @@
+# Formatting for the C++ sources, enforced by `make format-check` in CI.
+# The options below are the ones that reproduce how main.cpp and DTW.cpp were
+# already written, so that adopting the formatter changed as little as possible.
+BasedOnStyle: LLVM
+# Opening braces on their own line.
+BreakBeforeBraces: Allman
+# No line length limit: long lines are never re-wrapped, and existing wrapping is kept.
+ColumnLimit: 0
+# Include order is significant here (data_dims.hpp must be seen before the headers
+# that use its macros), so includes are never reordered.
+SortIncludes: Never
+NamespaceIndentation: All
+# Comments are left exactly as written, including the commented-out code.
+ReflowComments: Never
+# Every file ends with exactly one newline.
+InsertNewlineAtEOF: true

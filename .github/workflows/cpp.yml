@@ -1,0 +1,103 @@
+name: C++ and shell checks
+
+# Compiles the HIP code with warnings as errors for several build shapes, runs
+# clang-tidy on each of them, and checks the formatting of the C++ and shell sources.
+# Compiling does not need a GPU. Nothing is run here: the tests need an AMD GPU.
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  # Tool versions are pinned so a new release cannot break or silently change a check.
+  # clang-format and clang-tidy are pinned in src/Makefile.
+  UV_VERSION: "0.12.21"
+  SHELLCHECK_PACKAGE: shellcheck-py==0.12.0.1 # ships shellcheck 0.12.0
+  SHFMT_PACKAGE: shfmt-py==4.3.0 # ships shfmt 3.15.0
+
+jobs:
+  build-and-tidy:
+    name: build and clang-tidy (${{ matrix.shape.name }})
+    # A pull request from a branch of this repository already gets a push run,
+    # so only run for pushes and for pull requests from forks.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    # The official ROCm development image, which ships hipcc.
+    container: rocm/dev-ubuntu-24.04:7.2.4
+    strategy:
+      fail-fast: false
+      matrix:
+        # The kernel has #if branches on the number of reference tiles (REF_BATCH),
+        # the number of query batches (QUERY_BATCH) and on SEGMENT_SIZE being 1, odd
+        # or even, so no single shape compiles all of it. A reference tile is
+        # 64 * SEGMENT_SIZE long. Together these shapes compile every branch.
+        shape:
+          - name: segment 1, one reference tile, one query batch
+            arguments: -segment_size 1 -ref_len 64 -query_len 64
+          - name: segment 1, three reference tiles, two query batches
+            arguments: -segment_size 1 -ref_len 192 -query_len 128
+          - name: segment 2, one reference tile, two query batches
+            arguments: -segment_size 2 -ref_len 128 -query_len 128
+          - name: segment 2, three reference tiles, one query batch
+            arguments: -segment_size 2 -ref_len 384 -query_len 64
+          - name: segment 3, two reference tiles, two query batches of 128
+            arguments: -segment_size 3 -ref_len 384 -query_len 256 -query_batch_size 128
+          - name: segment 4, two reference tiles, one query batch of 128
+            arguments: -segment_size 4 -ref_len 512 -query_len 128 -query_batch_size 128
+    env:
+      BUILD_ARGUMENTS: ${{ matrix.shape.arguments }} -num_reads 4
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install uv (runs the pinned clang-tidy)
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Show the compiler version
+        run: hipcc --version
+
+      # BUILD_ARGUMENTS is left unquoted on purpose: it is a list of arguments.
+      - name: Build
+        run: ./build/build_DTWax_v2.sh $BUILD_ARGUMENTS
+
+      - name: Build with debug output (HIP_DEBUG)
+        run: ./build/build_DTWax_v2.sh $BUILD_ARGUMENTS -debug
+
+      - name: Build without reference deletions (NO_REF_DEL)
+        run: ./build/build_DTWax_v2.sh $BUILD_ARGUMENTS -no_ref_del
+
+      - name: Build without reference deletions, with debug output
+        run: ./build/build_DTWax_v2.sh $BUILD_ARGUMENTS -no_ref_del -debug
+
+      # Uses the data_dims.hpp that the last build step generated for this shape.
+      - name: clang-tidy
+        run: make -C src tidy
+
+      - name: clang-tidy without reference deletions
+        run: make -C src tidy NO_REF_DEL=1
+
+  formatting:
+    name: clang-format, shellcheck and shfmt
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    env:
+      SHELL_SCRIPTS: build/build_DTWax_v2.sh test/run_tests.sh
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install uv (runs the pinned tools)
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Check C++ formatting
+        run: make -C src format-check
+
+      - name: Lint the shell scripts
+        run: uvx --from "$SHELLCHECK_PACKAGE" shellcheck $SHELL_SCRIPTS
+
+      # shfmt takes its settings from .editorconfig.
+      - name: Check shell formatting
+        run: uvx --from "$SHFMT_PACKAGE" shfmt -d $SHELL_SCRIPTS

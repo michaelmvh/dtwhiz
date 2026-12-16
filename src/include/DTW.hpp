@@ -31,7 +31,8 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 namespace FullDTW
 {
 
-#include "DTW.cpp"
+// The kernel lives in DTW.cpp and is included here on purpose, inside the namespace.
+#include "DTW.cpp" // NOLINT(bugprone-suspicious-include)
 
   template <typename val_t, typename idx_t>
 
@@ -47,17 +48,15 @@ namespace FullDTW
   {
     // <<<grid_dim, block_dim, shared_mem, stream>>>
     // so, num_entries number of blocks per grid, and WARP_SIZE threads per block
-    DTW<idx_t, val_t><<<num_entries, WARP_SIZE, 0, stream>>>(
+    DTW<idx_t, val_t><<<static_cast<uint32_t>(num_entries), WARP_SIZE, 0, stream>>>(
         ref, query, dists, num_entries, device_last_row
 #ifdef HIP_DEBUG
         ,
         d_debug_data
 #endif
     );
-
-    return;
   }
 
-}; // namespace FullDTW
+} // namespace FullDTW
 
 #endif

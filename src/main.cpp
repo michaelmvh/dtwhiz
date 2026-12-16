@@ -24,16 +24,13 @@ All rights reserved.
  # without an express license agreement from NVIDIA CORPORATION or
  # its affiliates is strictly prohibited.
  */
-#ifndef MAIN_PROG
-#define MAIN_PROG
-
 #include <hip/hip_runtime.h>
 #include <hip/hip_runtime_api.h>
 
-#include <assert.h>
+#include <cassert>
 #include <cstdint>
 #include <iostream>
-#include <stdio.h>
+#include <cstdio>
 #include <string>
 #include <unistd.h>
 #include <chrono>
@@ -50,6 +47,9 @@ using namespace FullDTW;
 
 hipStream_t stream_var[STREAM_NUM];
 
+// main deliberately lets the std::runtime_error for bad arguments or unreadable
+// input files escape, which ends the program with the message.
+// NOLINTNEXTLINE(bugprone-exception-escape)
 int main(int argc, char **argv)
 {
   auto start = std::chrono::high_resolution_clock::now();
@@ -103,14 +103,14 @@ int main(int argc, char **argv)
   }
 
   // Storage on host (CPU) and device (GPU)
-  value_ht *host_ref,               // Reference squiggle on CPU
-      *temp_host_ref,               // Reference will be temporarily stored here, prior to memory coalescing
-      *host_query,                  // Queries on CPU
-      *host_dist,                   // distance results on CPU
-      *device_ref,                  // One reference across all streams
-      *device_query[STREAM_NUM],    // One device_query per stream
-      *device_dist[STREAM_NUM],     // One device_dist (distance results) per stream
-      *device_last_row[STREAM_NUM]; // Last row of sub-matrix (one per stream)
+  value_ht *host_ref;                    // Reference squiggle on CPU
+  value_ht *temp_host_ref;               // Reference will be temporarily stored here, prior to memory coalescing
+  value_ht *host_query;                  // Queries on CPU
+  value_ht *host_dist;                   // distance results on CPU
+  value_ht *device_ref;                  // One reference across all streams
+  value_ht *device_query[STREAM_NUM];    // One device_query per stream
+  value_ht *device_dist[STREAM_NUM];     // One device_dist (distance results) per stream
+  value_ht *device_last_row[STREAM_NUM]; // Last row of sub-matrix (one per stream)
 // MQ Debugging
 #ifdef HIP_DEBUG
   float4 *host_debug_data; // On the host side
@@ -181,14 +181,14 @@ int main(int argc, char **argv)
   // Rearrange the reference values for memory coalescing on the device
   // (optimization). Each WARP_SIZE length chunk of host_ref is populated
   // with values collected by taking strides of length SEGMENT_SIZE.
-  idxt k = 0;
+  idxt coalesced_index = 0;
   for (idxt ref_batch = 0; ref_batch < REF_BATCH; ref_batch++)
   {
     for (idxt i = 0; i < SEGMENT_SIZE; i++)
     {
       for (idxt j = 0; j < WARP_SIZE; j++)
       {
-        host_ref[k++] = temp_host_ref[(ref_batch * REF_TILE_SIZE) + (j * SEGMENT_SIZE) + i];
+        host_ref[coalesced_index++] = temp_host_ref[(ref_batch * REF_TILE_SIZE) + (j * SEGMENT_SIZE) + i];
       }
     }
   }
@@ -264,7 +264,7 @@ int main(int argc, char **argv)
           device_query[stream_id],
           &host_query[(batch_id * STREAM_NUM * BLOCK_NUM * QUERY_LEN) +
                       (stream_id * BLOCK_NUM * QUERY_LEN)],
-          (sizeof(value_ht) * (QUERY_LEN * rds_in_stream + WARP_SIZE)),
+          (sizeof(value_ht) * static_cast<size_t>(QUERY_LEN * rds_in_stream + WARP_SIZE)),
           hipMemcpyHostToDevice, stream_var[stream_id]));
 
       // Launch the kernel
@@ -282,8 +282,8 @@ int main(int argc, char **argv)
       // Move device_dist to host_dist
       ASSERT(hipMemcpyAsync(
           &host_dist[(batch_id * STREAM_NUM * BLOCK_NUM) +
-                     (stream_id*BLOCK_NUM)],
-          device_dist[stream_id], (sizeof(value_ht) * rds_in_stream),
+                     (stream_id * BLOCK_NUM)],
+          device_dist[stream_id], (sizeof(value_ht) * static_cast<size_t>(rds_in_stream)),
           hipMemcpyDeviceToHost, stream_var[stream_id]));
 
 #ifdef HIP_DEBUG
@@ -291,10 +291,10 @@ int main(int argc, char **argv)
       ASSERT(hipMemcpyAsync(
           &host_debug_data[(stream_id * BLOCK_NUM * REF_LEN * QUERY_LEN)],
           d_debug_data[stream_id],
-          (sizeof(float4) * REF_LEN * QUERY_LEN * rds_in_stream),
+          (sizeof(float4) * REF_LEN * QUERY_LEN * static_cast<size_t>(rds_in_stream)),
           hipMemcpyDeviceToHost,
           stream_var[stream_id]));
-          // 0));
+      // 0));
 #endif
     }
   }
@@ -310,7 +310,7 @@ int main(int argc, char **argv)
             << "DTW-score\n";
   for (index_t j = 0; j < NUM_READS; j++)
   {
-    printf("%ld\t%d\t%d\t%.7f\n", j, QUERY_LEN, REF_LEN, host_dist[j]);
+    printf("%ld\t%d\t%d\t%.7f\n", j, QUERY_LEN, REF_LEN, static_cast<double>(host_dist[j]));
   }
   TIMERSTOP(print_results)
 
@@ -331,13 +331,13 @@ int main(int argc, char **argv)
 
   for (int j = 0; j < NUM_READS; j++)
   {
-      // Calculate the appropriate start index for each read
-      int start_index = j * REF_LEN * QUERY_LEN;
-  
-      // Write the appropriate data from host_debug_data[j * REF_LEN * QUERY_LEN] to the file
-      file.write(reinterpret_cast<char*>(&host_debug_data[start_index]), sizeof(float4) * REF_LEN * QUERY_LEN);
+    // Calculate the appropriate start index for each read
+    int start_index = j * REF_LEN * QUERY_LEN;
+
+    // Write the appropriate data from host_debug_data[j * REF_LEN * QUERY_LEN] to the file
+    file.write(reinterpret_cast<char *>(&host_debug_data[start_index]), sizeof(float4) * REF_LEN * QUERY_LEN);
   }
-  
+
   file.close();
 #endif
 
@@ -356,9 +356,7 @@ int main(int argc, char **argv)
   }
   TIMERSTOP(free)
   auto end = std::chrono::high_resolution_clock::now();
-  std::chrono::duration<double, std::milli> duration = end - start;    // Output the results
+  std::chrono::duration<double, std::milli> duration = end - start; // Output the results
   std::cout << "Execution time: " << duration.count() << " ms" << std::endl;
   return 0;
 }
-
-#endif

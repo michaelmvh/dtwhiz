@@ -30,7 +30,7 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 
 #include <cstdint>
 #include <iostream>
-#include <stdio.h>
+#include <cstdio>
 #include <string>
 #include <unistd.h>
 
@@ -39,80 +39,90 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 #endif
 
 #ifndef __HIPCC__
-#define TIMERSTART(label)                                                      \
-  std::chrono::time_point<std::chrono::system_clock> a##label, b##label;       \
+#define TIMERSTART(label)                                      \
+  std::chrono::time_point<std::chrono::system_clock> a##label; \
+  std::chrono::time_point<std::chrono::system_clock> b##label; \
   a##label = std::chrono::system_clock::now();
 #else
-#define TIMERSTART(label)                                                      \
-  ASSERT(hipSetDevice(0));                                                     \
-  hipEvent_t start##label, stop##label;                                        \
-  float time##label;                                                           \
-  ASSERT(hipEventCreate(&start##label));                                       \
-  ASSERT(hipEventCreate(&stop##label));                                        \
-  ASSERT(hipEventRecord(start##label, 0));                              
+#define TIMERSTART(label)                \
+  ASSERT(hipSetDevice(0));               \
+  hipEvent_t start##label;               \
+  hipEvent_t stop##label;                \
+  float time##label;                     \
+  ASSERT(hipEventCreate(&start##label)); \
+  ASSERT(hipEventCreate(&stop##label));  \
+  ASSERT(hipEventRecord(start##label, 0));
 #endif
 
 #ifndef __HIPCC__
-#define TIMERSTOP(label)                                                       \
-  b##label = std::chrono::system_clock::now();                                 \
-  std::chrono::duration<double> delta##label = b##label - a##label;            \
-  std::cout << "# elapsed time (" << #label << "): " << delta##label.count()   \
+#define TIMERSTOP(label)                                                     \
+  b##label = std::chrono::system_clock::now();                               \
+  std::chrono::duration<double> delta##label = b##label - a##label;          \
+  std::cout << "# elapsed time (" << #label << "): " << delta##label.count() \
             << "s" << std::endl;
 #else
-#define TIMERSTOP(label)                                                       \
-  ASSERT(hipSetDevice(0));                                                     \
-  ASSERT(hipEventRecord(stop##label, 0));                                      \
-  ASSERT(hipEventSynchronize(stop##label));                                    \
-  ASSERT(hipEventElapsedTime(&time##label, start##label, stop##label));        \
-  std::cout << "TIMING: " << time##label << " ms (" << #label << ")"           \
+#define TIMERSTOP(label)                                                \
+  ASSERT(hipSetDevice(0));                                              \
+  ASSERT(hipEventRecord(stop##label, 0));                               \
+  ASSERT(hipEventSynchronize(stop##label));                             \
+  ASSERT(hipEventElapsedTime(&time##label, start##label, stop##label)); \
+  std::cout << "TIMING: " << time##label << " ms (" << #label << ")"    \
             << std::endl;
 #endif
 
 #ifdef __HIPCC__
-#define HIPERR                                                                 \
-  {                                                                            \
-    hipError_t err;                                                            \
-    if ((err = hipGetLastError()) != hipSuccess) {                             \
-      std::cout << "HIP error: " << hipGetErrorString(err) << " : "            \
-                << __FILE__ << ", line " << __LINE__ << std::endl;             \
-      exit(1);                                                                 \
-    }                                                                          \
+#define HIPERR                                                      \
+  {                                                                 \
+    hipError_t err;                                                 \
+    if ((err = hipGetLastError()) != hipSuccess)                    \
+    {                                                               \
+      std::cout << "HIP error: " << hipGetErrorString(err) << " : " \
+                << __FILE__ << ", line " << __LINE__ << std::endl;  \
+      exit(1);                                                      \
+    }                                                               \
   }
 #endif
 
 //------------------------------------------------------------time
 // macros-----------------------------------------------------//
-#define TIMERSTART_HIP(label)                                                  \
-  ASSERT(hipSetDevice(0));                                                     \
-  hipEvent_t start##label, stop##label;                                        \
-  float time##label;                                                           \
-  ASSERT(hipEventCreate(&start##label));                                       \
-  ASSERT(hipEventCreate(&stop##label));                                        \
-  ASSERT(hipEventRecord(start##label, 0));                              
+#define TIMERSTART_HIP(label)            \
+  ASSERT(hipSetDevice(0));               \
+  hipEvent_t start##label;               \
+  hipEvent_t stop##label;                \
+  float time##label;                     \
+  ASSERT(hipEventCreate(&start##label)); \
+  ASSERT(hipEventCreate(&stop##label));  \
+  ASSERT(hipEventRecord(start##label, 0));
 
-#define TIMERSTOP_HIP(label, NUM_READS)                                        \
-  ASSERT(hipSetDevice(0));                                                     \
-  ASSERT(hipEventRecord(stop##label, 0));                                      \
-  ASSERT(hipEventSynchronize(stop##label));                                    \
-  ASSERT(hipEventElapsedTime(&time##label, start##label, stop##label));        \
-  std::cout << "TIMING: " << time##label << " ms "                             \
-            << ((QUERY_LEN / (time##label * 1e3)) * NUM_READS / 10)            \
+#define TIMERSTOP_HIP(label, NUM_READS)                                 \
+  ASSERT(hipSetDevice(0));                                              \
+  ASSERT(hipEventRecord(stop##label, 0));                               \
+  ASSERT(hipEventSynchronize(stop##label));                             \
+  ASSERT(hipEventElapsedTime(&time##label, start##label, stop##label)); \
+  std::cout << "TIMING: " << time##label << " ms "                      \
+            << ((QUERY_LEN / (time##label * 1e3)) * (NUM_READS) / 10)   \
             << " Mbps (" << #label << ")" << std::endl;
 
 //..........................................................other
 // macros.......................................................//
-#define ASSERT(ans)                                                            \
-  { gpuAssert((ans), __FILE__, __LINE__); }
+#define ASSERT(ans)                       \
+  {                                       \
+    gpuAssert((ans), __FILE__, __LINE__); \
+  }
 inline void gpuAssert(hipError_t code, const char *file, int line,
-                      bool abort = true) {
-  if (code != hipSuccess) {
+                      bool abort = true)
+{
+  if (code != hipSuccess)
+  {
     fprintf(stderr, "GPUassert: %s %s %d\n", hipGetErrorString(code), file,
             line);
     if (abort)
+    {
       exit(code);
+    }
   }
 }
 
 // safe division
-#define SDIV(x, y) (((x) + (y)-1) / (y))
+#define SDIV(x, y) (((x) + (y) - 1) / (y))
 #endif

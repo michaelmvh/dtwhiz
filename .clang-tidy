@@ -1,0 +1,64 @@
+# Static analysis for the C++ sources, run by `make tidy` (and by CI for every build shape).
+# Every finding is an error. A check that is switched off has its reason next to it.
+Checks: >
+  bugprone-*,
+  clang-analyzer-*,
+  modernize-*,
+  performance-*,
+  readability-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-signed-bitwise,
+  -modernize-avoid-c-arrays,
+  -modernize-loop-convert,
+  -modernize-macro-to-enum,
+  -modernize-use-trailing-return-type,
+  -performance-avoid-endl,
+  -readability-function-cognitive-complexity,
+  -readability-math-missing-parentheses,
+  -readability-static-accessed-through-instance,
+  -readability-uppercase-literal-suffix
+# Why each check above is off:
+#
+# bugprone-easily-swappable-parameters
+#   The kernel and its launcher take several buffers of the same pointer type
+#   (ref, query, dist). Changing those signatures is a kernel change, not hygiene.
+# bugprone-implicit-widening-of-multiplication-result
+#   KNOWN PROBLEM, NOT A STYLE CHOICE. Sizes and offsets such as
+#   NUM_READS * QUERY_LEN are multiplied as int and only then widened, so they
+#   overflow for large inputs. The check finds a few of those places in main.cpp
+#   and read_from_binary.hpp, but the same arithmetic is in the kernel's indexing,
+#   where it is not flagged. Fixing only the flagged places would hide the rest,
+#   so the index types need one deliberate change. Switch this back on with it.
+# bugprone-signed-bitwise
+#   The kernel masks the signed wave counter with WARP_SIZE - 1. The operands
+#   are never negative, and making them unsigned would change kernel code.
+# modernize-avoid-c-arrays
+#   The kernel's registers and its shared memory are plain arrays, and the host
+#   keeps one device pointer per stream in a plain array. std::array in device
+#   code would be a kernel change.
+# modernize-loop-convert
+#   Kernel loops stay index based so that they match the neighbouring loops,
+#   which need the index, and the unroll pragmas above them.
+# modernize-macro-to-enum
+#   The data dimensions (data_dims.hpp, common.hpp) must stay macros because
+#   the kernel selects code with #if on them.
+# modernize-use-trailing-return-type
+#   Purely a matter of taste (`auto main() -> int`); the code base does not use it.
+# performance-avoid-endl
+#   Replacing std::endl with '\n' removes a flush, which changes when output
+#   appears relative to printf and to a crash. Not worth it for a few lines.
+# readability-function-cognitive-complexity
+#   The DTW kernel is one long function by design, and main is a linear script.
+#   Splitting them is a refactoring, to be done on purpose and not for a linter.
+# readability-math-missing-parentheses
+#   Asks for parentheses around every `a * b + c` in the index arithmetic. The
+#   index arithmetic is easier to read without them.
+# readability-static-accessed-through-instance
+#   Fires on blockIdx.x and threadIdx.x, which is how HIP and CUDA spell them.
+# readability-uppercase-literal-suffix
+#   Would turn every 0.0f into 0.0F.
+WarningsAsErrors: '*'
+# Check our headers too (DTW.cpp is included as one). ROCm and standard library
+# headers are system headers and are skipped regardless.
+HeaderFilterRegex: '.*'

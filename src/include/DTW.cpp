@@ -35,9 +35,11 @@
 template <typename idx_t, typename val_t>
 __device__ __forceinline__ void
 compute_segment(val_t &query_val,
-                val_t (&ref)[SEGMENT_SIZE], val_t &penalty_left,
+                // penalty_left is not read when NO_REF_DEL is defined
+                val_t (&ref)[SEGMENT_SIZE], [[maybe_unused]] val_t &penalty_left,
                 val_t (&penalty_here)[SEGMENT_SIZE], val_t &penalty_diag,
-                val_t (&penalty_temp)[2], idxt query_batch
+                // query_batch is only read when HIP_DEBUG is defined
+                val_t (&penalty_temp)[2], [[maybe_unused]] idxt query_batch
 #ifdef HIP_DEBUG
                 ,
                 idxt &wave, const idx_t &thread_id, idx_t block_id, idxt ref_batch, float4 *debug_data
@@ -56,7 +58,7 @@ compute_segment(val_t &query_val,
   penalty_here[0] = COST_FUNCTION(query_val, ref[0], penalty_left,
                                   penalty_here[0], penalty_diag);
 #ifdef HIP_DEBUG
-  debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(penalty_here[0], penalty_left, penalty_top, penalty_diag);
+  debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[0], penalty_left, penalty_top, penalty_diag);
   // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);
   // printf("[%0d,%0d,%0d]=(%.7f,%.7f,%.7f,%.7f)\n", block_id, row, column, penalty_here[0], penalty_left, penalty_top, penalty_diag);
 #endif
@@ -78,7 +80,7 @@ compute_segment(val_t &query_val,
         COST_FUNCTION(query_val, ref[i], penalty_here[i - 1],
                       penalty_here[i], penalty_temp[0]);
 #ifdef HIP_DEBUG
-    debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(penalty_here[i], penalty_here[i - 1], penalty_top, penalty_temp[0]);
+    debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[i], penalty_here[i - 1], penalty_top, penalty_temp[0]);
     // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);
     // printf("[%0d,%0d,%0d]=(%.7f,%.7f,%.7f,%.7f)\n", block_id, row, column, penalty_here[i], penalty_here[i - 1], penalty_top, penalty_temp[0]);
 #endif
@@ -92,7 +94,7 @@ compute_segment(val_t &query_val,
         COST_FUNCTION(query_val, ref[i + 1], penalty_here[i],
                       penalty_here[i + 1], penalty_temp[1]);
 #ifdef HIP_DEBUG
-    debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(penalty_here[i + 1], penalty_here[i], penalty_top, penalty_temp[1]);
+    debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[i + 1], penalty_here[i], penalty_top, penalty_temp[1]);
     // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);
     // printf("[%0d,%0d,%0d]=(%.7f,%.7f,%.7f,%.7f)\n", block_id, row, column, penalty_here[i + 1], penalty_here[i], penalty_top, penalty_temp[1]);
 #endif
@@ -106,7 +108,7 @@ compute_segment(val_t &query_val,
       COST_FUNCTION(query_val, ref[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2],
                     penalty_here[SEGMENT_SIZE - 1], penalty_temp[0]);
 #ifdef HIP_DEBUG
-  debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(penalty_here[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2], penalty_top, penalty_temp[0]);
+  debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2], penalty_top, penalty_temp[0]);
   // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);
   // printf("[%0d,%0d,%0d]=(%.7f,%.7f,%.7f,%.7f)\n", block_id, row, column, penalty_here[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2], penalty_top, penalty_temp[0]);
 #endif
@@ -115,7 +117,8 @@ compute_segment(val_t &query_val,
 
 template <typename idx_t, typename val_t>
 __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
-                    idx_t num_entries, val_t *device_last_row
+                    // num_entries is never read, and device_last_row only when QUERY_BATCH > 1
+                    [[maybe_unused]] idx_t num_entries, [[maybe_unused]] val_t *device_last_row
 #ifdef HIP_DEBUG
                     ,
                     float4 *debug_data
@@ -123,8 +126,8 @@ __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
 )
 {
   // Indexing variables
-  const idx_t block_id = blockIdx.x;
-  const idx_t thread_id = threadIdx.x;
+  const auto block_id = static_cast<idx_t>(blockIdx.x);
+  const auto thread_id = static_cast<idx_t>(threadIdx.x);
 
   // Penalties
   val_t penalty_temp[2];
@@ -134,7 +137,11 @@ __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
 #if REF_BATCH > 1
   // used to store last col of matrix (when reference is broken up into batches)
   __shared__ val_t penalty_last_col[QUERY_BATCH_SIZE];
-  val_t last_col_penalty_shuffled;
+  // Initialized only so that the first shuffles below do not read an indeterminate value.
+  // No result depends on it: a value is stored into penalty_last_col from wave
+  // TWICE_WARP_SIZE_MINUS_ONE on, and by then every thread holds a real penalty
+  // that was shuffled down from the last thread.
+  val_t last_col_penalty_shuffled = INFINITY;
 #endif
 
 #pragma unroll
@@ -500,6 +507,5 @@ __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
   {
     dist[block_id] = penalty_here[SEGMENT_SIZE - 1];
   }
-  return;
 }
 #endif

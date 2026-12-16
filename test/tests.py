@@ -71,7 +71,7 @@ def _sweep(
 def rlarge_qlarge() -> bool:
     """Check one large shape, with lengths similar to a protein squiggle and its templates."""
     # numbers chosen to be similar to protein squiggle/template lens, rounded up to a multiple of 64
-    return _run_test(2560, 320, num_queries=20, segment_size=8, thorough=True, save_failures=True)
+    return _run_test(2560, 320, num_queries=20, segment_size=8, thorough=True)
 
 
 def fast_sweep() -> bool:
@@ -92,7 +92,7 @@ def thorough_sweep() -> bool:
     return _sweep(ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=True)
 
 
-def protein_lookup_test() -> None:
+def protein_lookup_test() -> bool:
     """Rank protein templates against one simulated squiggle with DTWax and with dtw-python."""
     # TODO(test-harness-repair): aminoscribe is a lab package that is not on
     # PyPI, so it cannot be a declared dependency and is imported only here.
@@ -167,6 +167,10 @@ def protein_lookup_test() -> None:
         correlation, _ = spearmanr(python_scores, dtwax_scores)
         print(f"Spearman correlation: {correlation:.2f}")
 
+    # TODO(test-harness-repair): nothing is asserted about the correlation yet,
+    # so this only reports that the lookup ran to the end without an error.
+    return True
+
 
 def debug_a_test() -> bool:
     """Compare scores and all four cost matrices for one hand-picked shape.
@@ -187,9 +191,16 @@ def debug_a_test() -> bool:
     random_generator = np.random.default_rng()
     reference = random_generator.integers(0, 2, ref_len, dtype=np.int32)
     queries = random_generator.integers(0, 2, (num_queries, query_len), dtype=np.int32)
-    file_path = test_utils.write_data(reference, queries)
+    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
     dtwax_scores, std_out = test_utils.launch_DTWax(
-        file_path, segment_size, query_batch_size, thorough=True
+        ref_data_file,
+        queries_data_file,
+        ref_len,
+        query_len,
+        num_queries,
+        segment_size,
+        query_batch_size,
+        thorough=True,
     )
     dtwax_matrices = test_utils.process_stdout(
         std_out, len(reference), len(queries[0]), len(queries)
@@ -198,51 +209,32 @@ def debug_a_test() -> bool:
     with mp.Pool() as pool:
         python_results = pool.map(python_dtw, queries)
 
-    type AllPythonCosts = tuple[
-        test_utils.PythonCostMatrix,
-        test_utils.PythonCostMatrix,
-        test_utils.PythonCostMatrix,
-        test_utils.PythonCostMatrix,
-    ]
-
-    # Computes the costs_left, costs_top, and costs_diag matrices
-    def get_all_python_costs(python_costs: test_utils.PythonCostMatrix) -> AllPythonCosts:
-        num_rows, num_columns = python_costs.shape
-        inf_col = np.full((num_rows, 1), np.inf)
-        inf_row = np.full((1, num_columns), np.inf)
-        python_costs_left = np.hstack((inf_col, python_costs[:, :-1]))
-        python_costs_top = np.vstack((inf_row, python_costs[:-1, :]))
-        python_costs_diag = np.vstack((inf_row, python_costs[:-1, :]))
-        python_costs_diag = np.hstack((inf_col, python_costs_diag[:, :-1]))
-        python_costs_diag[0, 0] = 0
-        return python_costs, python_costs_left, python_costs_top, python_costs_diag
-
     def compare_results(
-        x: tuple[float, test_utils.DebugCostMatrices], y: tuple[np.float32, AllPythonCosts]
+        x: tuple[float, test_utils.DebugCostMatrices],
+        y: tuple[np.float32, test_utils.PythonCostMatrix],
     ) -> bool:
         score_x, matrices_x = x
         score_y, matrices_y = y
-        return bool(score_x == score_y) and all(
-            np.array_equal(a, b) for a, b in zip(matrices_x, matrices_y, strict=True)
-        )
+        return bool(score_x == score_y) and np.array_equal(matrices_x, matrices_y)
 
     dtwax_results = list(zip(dtwax_scores, dtwax_matrices, strict=True))
     python_results_with_all_costs = [
-        (score, get_all_python_costs(matrix)) for score, matrix in python_results
+        (score, test_utils.get_all_python_costs(matrix)) for score, matrix in python_results
     ]
     for i in range(len(queries)):
         dtwax_score, dtwax_matrix = dtwax_results[i]
         python_score, python_matrix = python_results_with_all_costs[i]
 
-        diff_count = np.sum(dtwax_matrix[0] != python_matrix[0])
-        threshold = dtwax_matrix[0].size / 1000
+        # Channel 0 is the cost matrix itself.
+        diff_count = np.count_nonzero(dtwax_matrix[:, :, 0] != python_matrix[:, :, 0])
+        threshold = dtwax_matrix[:, :, 0].size / 1000
         if dtwax_score != python_score or diff_count > threshold:
-            _save_test_case(
-                reference,
-                queries[i],
-                dtwax_results[i],
-                python_results_with_all_costs[i],
-                directory=f"query{i}",
+            # TODO(test-harness-repair): this used to save the failing case
+            # (its data, both sets of cost matrices and a plot of where they
+            # differ) with a helper that no longer exists.
+            print(
+                f"Query {i} failed: DTWax score {dtwax_score}, Python score {python_score}, "
+                f"{diff_count} cost matrix cells differ"
             )
     comparisons = [
         compare_results(d, p)
@@ -265,15 +257,24 @@ def performance_test() -> bool:
     random_generator = np.random.default_rng()
     reference = random_generator.random(ref_len).astype(np.float32)
     queries = random_generator.random((num_queries, query_len)).astype(np.float32)
-    file_path = test_utils.write_data(reference, queries)
-    _dtwax_scores, std_out = test_utils.launch_DTWax(file_path, segment_size, query_batch_size)
+    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
+    _dtwax_scores, std_out = test_utils.launch_DTWax(
+        ref_data_file,
+        queries_data_file,
+        ref_len,
+        query_len,
+        num_queries,
+        segment_size,
+        query_batch_size,
+    )
     for line in std_out:
         match = re.search(r"TIMING:\s([\d.]+)\sms\s\(concurrent_DTW_kernel_launch\)", line.strip())
         if match:
             kernel_runtime = float(match.group(1))
-            break
-    print(f"DTWax kernel ran in {kernel_runtime} ms")
-    return True
+            print(f"DTWax kernel ran in {kernel_runtime} ms")
+            return True
+    message = "DTWax did not print a TIMING line for concurrent_DTW_kernel_launch."
+    raise test_utils.DTWaxError(message)
 
 
 def by_data_file_single_query() -> bool:
@@ -285,8 +286,23 @@ def by_data_file_single_query() -> bool:
         reference = [float(value) for value in data_file.readline().strip().split()]
         queries = [[float(value) for value in line.strip().split()] for line in data_file]
     query = queries[0]
-    _dtwax_scores, dtwax_stdout = test_utils.launch_DTWax(file_path, segment_size, thorough=True)
-    dtw_matrices = test_utils.process_stdout(dtwax_stdout, len(reference), len(queries[0]))
+    # The saved file holds the reference and the queries together, but DTWax
+    # takes them as two separate files.
+    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
+    _dtwax_scores, dtwax_stdout = test_utils.launch_DTWax(
+        ref_data_file,
+        queries_data_file,
+        len(reference),
+        len(queries[0]),
+        len(queries),
+        segment_size,
+        thorough=True,
+    )
+    dtwax_matrices = test_utils.process_stdout(
+        dtwax_stdout, len(reference), len(queries[0]), len(queries)
+    )
+    # The four cost matrices of the first query, one per channel of the last axis.
+    dtwax_matrices_of_first_query = dtwax_matrices[0]
     _python_score, python_costs = test_utils.python_dtw_score_matrix(reference, query)
     num_rows, num_columns = python_costs.shape
     inf_col = np.full((num_rows, 1), np.inf)
@@ -298,16 +314,14 @@ def by_data_file_single_query() -> bool:
     python_costs_diag[0, 0] = 0
 
     print("dtwax:")
-    print(dtw_matrices[3])
+    print(dtwax_matrices_of_first_query[:, :, 3])
     print("python:")
     print(python_costs_diag)
 
     diffs = [
-        x == y
-        for x, y in zip(
-            dtw_matrices,
-            [python_costs, python_costs_left, python_costs_top, python_costs_diag],
-            strict=True,
+        dtwax_matrices_of_first_query[:, :, channel] == python_matrix
+        for channel, python_matrix in enumerate(
+            [python_costs, python_costs_left, python_costs_top, python_costs_diag]
         )
     ]
     titles = ["Costs", "Costs left", "Costs top", "Costs diag"]
@@ -337,13 +351,27 @@ def by_data_file() -> bool:
     with file_path.open() as data_file:
         reference = [float(value) for value in data_file.readline().strip().split()]
         queries = [[float(value) for value in line.strip().split()] for line in data_file]
-    dtwax_scores, dtwax_stdout = test_utils.launch_DTWax(file_path, segment_size=2, thorough=True)
+    # The saved file holds the reference and the queries together, but DTWax
+    # takes them as two separate files.
+    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
+    dtwax_scores, dtwax_stdout = test_utils.launch_DTWax(
+        ref_data_file,
+        queries_data_file,
+        len(reference),
+        len(queries[0]),
+        len(queries),
+        segment_size=2,
+        thorough=True,
+    )
     dtwax_matrices = test_utils.process_stdout(
         dtwax_stdout, len(reference), len(queries[0]), len(queries)
     )
+    python_scores: list[np.float32] = []
     for i, query in enumerate(queries):
         python_score, python_matrix = test_utils.python_dtw_score_matrix(reference, query)
-        diff = dtwax_matrices[i] != python_matrix
+        python_scores.append(python_score)
+        # Channel 0 is the cost matrix itself.
+        diff = dtwax_matrices[i][:, :, 0] != python_matrix
         cmap = mcolors.ListedColormap([CORRECT_VALUE_COLOUR, INCORRECT_VALUE_COLOUR])
         norm = mcolors.BoundaryNorm([0, 0.5, 1], cmap.N)
         plt.imshow(diff, cmap=cmap, norm=norm)
@@ -357,7 +385,10 @@ def by_data_file() -> bool:
         plt.savefig(f"cost_matrix_diff_{i}.png")
         plt.close()
 
-    return python_score == dtwax_scores[0]
+    return all(
+        bool(python_score == dtwax_score)
+        for python_score, dtwax_score in zip(python_scores, dtwax_scores, strict=True)
+    )
 
 
 def random_ints_fast() -> bool:
@@ -376,11 +407,18 @@ def random_ints_fast() -> bool:
     queries = random_generator.integers(0, 2, (num_queries, query_len), dtype=np.int32)
 
     # prep data and run
-    file_path = test_utils.write_data(reference, queries)
+    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
     dtwax_scores, _ = test_utils.launch_DTWax(
-        file_path, segment_size, query_batch_size, thorough=False
+        ref_data_file,
+        queries_data_file,
+        ref_len,
+        query_len,
+        num_queries,
+        segment_size,
+        query_batch_size,
+        thorough=False,
     )
-    python_scores = test_utils.launch_python_dtw(file_path)
+    python_scores = test_utils.launch_python_dtw(ref_data_file, queries_data_file)
     return test_utils.compare_scores(dtwax_scores, python_scores)
 
 
@@ -394,8 +432,16 @@ def random_ints_thorough() -> bool:
     random_generator = np.random.default_rng()
     reference = random_generator.integers(0, 2, ref_len, dtype=np.int32)
     queries = random_generator.integers(0, 2, (num_queries, query_len), dtype=np.int32)
-    file_path = test_utils.write_data(reference, queries)
-    dtwax_scores, std_out = test_utils.launch_DTWax(file_path, segment_size, thorough=True)
+    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
+    dtwax_scores, std_out = test_utils.launch_DTWax(
+        ref_data_file,
+        queries_data_file,
+        ref_len,
+        query_len,
+        num_queries,
+        segment_size,
+        thorough=True,
+    )
     dtwax_matrices = test_utils.process_stdout(
         std_out, len(reference), len(queries[0]), len(queries)
     )
@@ -409,9 +455,10 @@ def random_ints_thorough() -> bool:
         x: tuple[float, test_utils.DebugCostMatrices],
         y: tuple[np.float32, test_utils.PythonCostMatrix],
     ) -> bool:
-        score_x, matrix_x = x
+        score_x, matrices_x = x
         score_y, matrix_y = y
-        return bool(score_x == score_y) and np.array_equal(matrix_x, matrix_y)
+        # Channel 0 is the cost matrix itself.
+        return bool(score_x == score_y) and np.array_equal(matrices_x[:, :, 0], matrix_y)
 
     comparisons = [
         compare_results(d, p) for d, p in zip(dtwax_results, python_results, strict=True)
@@ -419,7 +466,7 @@ def random_ints_thorough() -> bool:
     print(f"{sum(comparisons)}/{len(comparisons)} cost matrices matched")
     false_indices = [i for i, val in enumerate(comparisons) if not val][:10]
     for i in false_indices:
-        diff = dtwax_matrices[i] != python_results[i][1]
+        diff = dtwax_matrices[i][:, :, 0] != python_results[i][1]
         cmap = mcolors.ListedColormap([CORRECT_VALUE_COLOUR, INCORRECT_VALUE_COLOUR])
         norm = mcolors.BoundaryNorm([0, 0.5, 1], cmap.N)
         plt.imshow(diff, cmap=cmap, norm=norm)

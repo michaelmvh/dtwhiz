@@ -9,7 +9,6 @@ import subprocess
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -35,13 +34,23 @@ FLOATS_PER_DEBUG_CELL = 4
 BYTES_PER_DEBUG_CELL = 16
 
 
+class DTWaxError(RuntimeError):
+    """Building or running DTWax failed, or its output was not what the harness expects."""
+
+
 def run_test(
     reference: Signal, queries: SignalBatch, segment_size: int = 1, *, thorough: bool = False
 ) -> bool:
     """Run DTWax and dtw-python on the same signals and report whether they agree."""
     ref_data_file, queries_data_file = write_data(reference, queries)
     dtwax_scores, dtwax_stdout = launch_DTWax(
-        ref_data_file, queries_data_file, segment_size, thorough=thorough
+        ref_data_file,
+        queries_data_file,
+        len(reference),
+        len(queries[0]),
+        len(queries),
+        segment_size,
+        thorough=thorough,
     )
     if thorough:
         python_scores_and_cost_matrices = launch_python_dtw_with_cost_matrices(
@@ -81,7 +90,7 @@ def read_debug_matrix(
 
 def process_stdout(
     dtwax_stdout: list[str], ref_len: int, query_len: int, num_queries: int
-) -> DebugCostMatrices | Literal[False]:
+) -> DebugCostMatrices:
     """Load the debug cost matrices from the file that DTWax's output names, then delete it."""
     for line in dtwax_stdout:
         if line.startswith("Writing debug data to"):
@@ -89,7 +98,11 @@ def process_stdout(
             matrices = read_debug_matrix(debug_file, ref_len, query_len, num_queries)
             debug_file.unlink()
             return matrices
-    return False
+    message = (
+        'DTWax did not print a "Writing debug data to" line. '
+        "Only the debug build, which a thorough run uses, writes the cost matrices."
+    )
+    raise DTWaxError(message)
 
 
 def write_reference_data(reference: Signal, file_path: Path) -> Path:
@@ -131,10 +144,11 @@ def launch_DTWax(  # noqa: N802, PLR0913, PLR0917
     query_batch_size: int = 64,
     *,
     thorough: bool = False,
-) -> tuple[list[float], list[str]] | None:
+) -> tuple[list[float], list[str]]:
     """Build DTWax for the given data shape, run it, and return its scores and output lines.
 
     A thorough run uses the debug build, which also writes every cost matrix to a file.
+    Raises DTWaxError if the build or the run fails.
     """
     build_script = SCRIPT_DIR.parent / "build" / "build_DTWax_v2.sh"
     build_command = [
@@ -163,10 +177,9 @@ def launch_DTWax(  # noqa: N802, PLR0913, PLR0917
         subprocess.run(  # noqa: S603
             build_command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=True
         )
-    except subprocess.CalledProcessError as e:
-        print("Building DTWax failed.")
-        print("stderr:\n", e.stderr.strip())
-        return None
+    except subprocess.CalledProcessError as error:
+        message = f"Building DTWax failed. stderr:\n{error.stderr.strip()}"
+        raise DTWaxError(message) from error
     print(f"DTWax built in {(time.perf_counter() - start_time) * 1000:.2f} ms")
 
     print("Running DTWax  ")
@@ -179,10 +192,9 @@ def launch_DTWax(  # noqa: N802, PLR0913, PLR0917
             text=True,
             check=True,
         )
-    except subprocess.CalledProcessError as e:
-        print("Running DTWax failed.")
-        print("stderr:\n", e.stderr.strip())
-        return None
+    except subprocess.CalledProcessError as error:
+        message = f"Running DTWax failed. stderr:\n{error.stderr.strip()}"
+        raise DTWaxError(message) from error
 
     print(f"DTWax ran in {(time.perf_counter() - start_time) * 1000:.2f} ms")
 
@@ -254,6 +266,24 @@ def python_dtw_score_matrix(
     return np.float32(alignment.distance), alignment.costMatrix
 
 
+def get_all_python_costs(python_costs: PythonCostMatrix) -> PythonCostMatrix:
+    """Compute the costs_left, costs_top and costs_diag matrices from a dtw-python cost matrix.
+
+    The result has the layout of DTWax's debug output for one query: indexed as
+    [query index, reference index, channel], with the channels in the order
+    cost, left, top, diagonal.
+    """
+    query_len, ref_len = python_costs.shape
+    inf_col = np.full((query_len, 1), np.inf)
+    inf_row = np.full((1, ref_len), np.inf)
+    python_costs_left = np.hstack((inf_col, python_costs[:, :-1]))
+    python_costs_top = np.vstack((inf_row, python_costs[:-1, :]))
+    python_costs_diag = np.vstack((inf_row, python_costs[:-1, :]))
+    python_costs_diag = np.hstack((inf_col, python_costs_diag[:, :-1]))
+    python_costs_diag[0, 0] = 0
+    return np.stack((python_costs, python_costs_left, python_costs_top, python_costs_diag), axis=-1)
+
+
 def compare_scores_and_matrices(
     dtwax_results: list[tuple[float, DebugCostMatrices]],
     python_results: list[tuple[np.float32, PythonCostMatrix]],
@@ -268,20 +298,6 @@ def compare_scores_and_matrices(
     print("#dtwax_results[0][1]##########")
     print(dtwax_results[0][1].shape)
     print("############")
-
-    # Computes the costs_left, costs_top, and costs_diag matrices
-    def get_all_python_costs(python_costs: PythonCostMatrix) -> PythonCostMatrix:
-        query_len, ref_len = python_costs.shape
-        inf_col = np.full((query_len, 1), np.inf)
-        inf_row = np.full((1, ref_len), np.inf)
-        python_costs_left = np.hstack((inf_col, python_costs[:, :-1]))
-        python_costs_top = np.vstack((inf_row, python_costs[:-1, :]))
-        python_costs_diag = np.vstack((inf_row, python_costs[:-1, :]))
-        python_costs_diag = np.hstack((inf_col, python_costs_diag[:, :-1]))
-        python_costs_diag[0, 0] = 0
-        return np.stack(
-            (python_costs, python_costs_left, python_costs_top, python_costs_diag), axis=-1
-        )
 
     print("Analyzing results (scores and cost matrices)")
     python_results_with_all_costs = [

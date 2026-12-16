@@ -130,7 +130,12 @@ def test_the_default_set_is_the_quick_tests_that_need_nothing_external() -> None
     """The default set is stated here so that a change to it is a visible decision."""
     default_names = [test.name for test in tests.REGISTRY.tests if test.in_default_set]
 
-    assert default_names == ["fast_sweep", "text_query_file", "random_ints_fast"]
+    assert default_names == [
+        "fast_sweep",
+        "text_query_file",
+        "saved_regression_cases",
+        "random_ints_fast",
+    ]
 
 
 def test_two_tests_cannot_share_a_name() -> None:

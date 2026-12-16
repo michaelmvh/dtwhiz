@@ -147,27 +147,37 @@ def num_path_cells_to_final_cell(query_len: int, ref_len: int) -> npt.NDArray[np
     return np.array(query_len + ref_len - 1, dtype=np.int64)
 
 
-def require_exact_arithmetic(
+def exact_arithmetic_problem(
     reference: npt.NDArray[np.float32], queries: npt.NDArray[np.float32]
-) -> None:
-    """Raise ValueError unless 32-bit arithmetic computes these signals' DTW costs exactly.
+) -> str | None:
+    """Say why 32-bit arithmetic may round these signals' DTW costs; None if it cannot.
 
-    That holds when every value is an integer and no warping path can add up
-    to more than the largest integer below which every integer is a 32-bit
+    It cannot when every value is an integer and no warping path can add up to
+    more than the largest integer below which every integer is a 32-bit
     float. Then every difference, square and sum is an integer that is
     represented exactly, in 32 and in 64 bits alike, and ComparisonMode.EXACT
     is a fair demand.
     """
     all_values = np.concatenate((reference.ravel(), queries.ravel())).astype(np.float64)
     if not np.all(all_values == np.round(all_values)):
-        message = "ComparisonMode.EXACT needs integer-valued signals, but some values are not."
-        raise ValueError(message)
+        return "some values are not integers"
     largest_local_cost = float(all_values.max() - all_values.min()) ** 2
     longest_path = reference.shape[-1] + queries.shape[-1] - 1
     if largest_local_cost * longest_path > LARGEST_EXACT_FLOAT32_INTEGER:
+        return (
+            f"a path of {longest_path} cells with a local cost of {largest_local_cost:.0f} "
+            f"can exceed {LARGEST_EXACT_FLOAT32_INTEGER}"
+        )
+    return None
+
+
+def require_exact_arithmetic(
+    reference: npt.NDArray[np.float32], queries: npt.NDArray[np.float32]
+) -> None:
+    """Raise ValueError unless 32-bit arithmetic computes these signals' DTW costs exactly."""
+    problem = exact_arithmetic_problem(reference, queries)
+    if problem is not None:
         message = (
-            "ComparisonMode.EXACT needs every possible cost to stay at or below "
-            f"{LARGEST_EXACT_FLOAT32_INTEGER}, but a path of {longest_path} cells with a "
-            f"local cost of {largest_local_cost:.0f} can exceed it."
+            f"ComparisonMode.EXACT needs integer costs that 32-bit floats hold exactly: {problem}."
         )
         raise ValueError(message)

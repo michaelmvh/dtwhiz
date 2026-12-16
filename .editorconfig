@@ -35,8 +35,8 @@ indent_style = tab
 trim_trailing_whitespace = false
 end_of_line = unset
 
-# Data files are compared byte for byte by the tests and are left as they are.
-[{data_files,test}/*.txt]
+# The saved regression cases are left exactly as they were saved.
+[data_files/*.txt]
 end_of_line = unset
 insert_final_newline = unset
 trim_trailing_whitespace = unset

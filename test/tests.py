@@ -8,12 +8,10 @@ query file formats and exact results on 0/1 signals.
 
 from pathlib import Path
 
-import matplotlib.colors as mcolors
-import matplotlib.patches as mpatches
-import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
 
+import score_comparison
 import test_utils
 from score_comparison import ComparisonMode
 from test_registry import HarnessTestRegistry
@@ -30,9 +28,8 @@ PROTEIN_LOOKUP_DATA_DIR = SCRIPT_DIR / "protein_lookup_test_data"
 # a few such swaps, and no more: a ranking that differs beyond that is wrong.
 MINIMUM_PROTEIN_RANK_CORRELATION = 0.99
 
-# Colours of the plots that show where DTWax's cost matrix differs from dtw-python's.
-CORRECT_VALUE_COLOUR = "#5ab4ac"
-INCORRECT_VALUE_COLOUR = "#d8b365"
+# The segment sizes that the sweeps and the saved cases are run at.
+SWEPT_SEGMENT_SIZES: tuple[int, ...] = (1, 2, 3, 4, 8)
 
 # Every test below adds itself to this registry with `@harness_test`.
 REGISTRY = HarnessTestRegistry()
@@ -126,7 +123,7 @@ def fast_sweep(settings: HarnessSettings) -> bool:
     """Compare scores only, over a grid of shapes with many queries each."""
     ref_batch_counts = [1, 2, 5]
     query_batch_counts = [1, 2, 5]
-    segment_sizes = [1, 2, 3, 4, 8]
+    segment_sizes = list(SWEPT_SEGMENT_SIZES)
     depth = 100
     return _sweep(
         settings, ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=False
@@ -153,7 +150,7 @@ def thorough_sweep(settings: HarnessSettings) -> bool:
     """Compare scores and whole cost matrices over a grid of shapes."""
     ref_batch_counts = [1, 2, 5]
     query_batch_counts = [1, 2, 5]
-    segment_sizes = [1, 2, 3, 4, 8]
+    segment_sizes = list(SWEPT_SEGMENT_SIZES)
     depth = 10
     return _sweep(
         settings, ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=True
@@ -248,12 +245,14 @@ def protein_lookup_test(settings: HarnessSettings) -> bool:
     # dtw-python is given what the files hold, which is what DTWax read.
     python_scores = test_utils.launch_python_dtw(*test_utils.read_data(data_files, shape.query_len))
 
-    scores_match = test_utils.compare_scores(
-        dtwax_scores,
-        python_scores,
-        shape.query_len,
-        shape.ref_len,
-        ComparisonMode.WITHIN_FLOAT32_ROUNDING,
+    scores_match = all(
+        test_utils.compare_scores(
+            dtwax_scores,
+            python_scores,
+            shape.query_len,
+            shape.ref_len,
+            ComparisonMode.WITHIN_FLOAT32_ROUNDING,
+        )
     )
     rankings_match = test_utils.rankings_agree(
         dtwax_scores, python_scores, MINIMUM_PROTEIN_RANK_CORRELATION
@@ -318,117 +317,54 @@ def performance_test(settings: HarnessSettings) -> bool:
     return True
 
 
-@harness_test(in_default_set=False)
-def by_data_file_single_query(settings: HarnessSettings) -> bool:
-    """Compare all four cost matrices for the first query of a saved data file, and plot them."""
-    segment_size = 1
-    file_path = SCRIPT_DIR / "passing_ints.txt"
+def _run_saved_cases(settings: HarnessSettings, *, thorough: bool) -> bool:
+    """Run every saved case in data_files/ at every segment size its reference length allows.
 
-    with file_path.open() as data_file:
-        reference = [float(value) for value in data_file.readline().strip().split()]
-        queries = [[float(value) for value in line.strip().split()] for line in data_file]
-    query = queries[0]
-    # The saved file holds the reference and the queries together, but DTWax
-    # takes them as two separate files.
-    data_files = test_utils.write_data(reference, queries, test_utils.QueryFormat.BINARY)
-    shape = test_utils.DataShape(
-        ref_len=len(reference),
-        query_len=len(queries[0]),
-        num_queries=len(queries),
-        segment_size=segment_size,
-    )
-    dtwax_output = test_utils.launch_DTWax(data_files, shape, settings.toolchain, thorough=True)
-    dtwax_matrices = test_utils.read_and_delete_debug_matrices(dtwax_output, shape)
-    # The four cost matrices of the first query, one per channel of the last axis.
-    dtwax_matrices_of_first_query = dtwax_matrices[0]
-    _python_score, python_costs = test_utils.python_dtw_score_matrix(reference, query)
-    num_rows, num_columns = python_costs.shape
-    inf_col = np.full((num_rows, 1), np.inf)
-    python_costs_left = np.hstack((inf_col, python_costs[:, :-1]))
-    inf_row = np.full((1, num_columns), np.inf)
-    python_costs_top = np.vstack((inf_row, python_costs[:-1, :]))
-    python_costs_diag = np.vstack((inf_row, python_costs[:-1, :]))
-    python_costs_diag = np.hstack((inf_col, python_costs_diag[:, :-1]))
-    python_costs_diag[0, 0] = 0
+    Each file is one case: its first line is the reference and each further
+    line a query, so the data shape comes from the file. Integer-valued cases
+    (all of them, so far) are compared exactly, others within the rounding bound.
+    """
+    case_files = sorted(test_utils.SAVED_CASES_DIR.glob("*.txt"))
+    if not case_files:
+        # Special case: nothing to run must not count as everything passing.
+        print(f"No saved cases were found in {test_utils.SAVED_CASES_DIR}")
+        return False
 
-    print("dtwax:")
-    print(dtwax_matrices_of_first_query[:, :, 3])
-    print("python:")
-    print(python_costs_diag)
-
-    diffs = [
-        dtwax_matrices_of_first_query[:, :, channel] == python_matrix
-        for channel, python_matrix in enumerate(
-            [python_costs, python_costs_left, python_costs_top, python_costs_diag]
+    all_pass = True
+    for case_file in case_files:
+        reference, queries = test_utils.read_saved_case(case_file)
+        exact_arithmetic_problem = score_comparison.exact_arithmetic_problem(reference, queries)
+        comparison_mode = (
+            ComparisonMode.EXACT
+            if exact_arithmetic_problem is None
+            else ComparisonMode.WITHIN_FLOAT32_ROUNDING
         )
-    ]
-    titles = ["Costs", "Costs left", "Costs top", "Costs diag"]
-    cmap = mcolors.ListedColormap([INCORRECT_VALUE_COLOUR, CORRECT_VALUE_COLOUR])
-    norm = mcolors.BoundaryNorm([0, 0.5, 1], cmap.N)
-    fig, axes = plt.subplots(2, 2, figsize=(10, 10))
-    for ax, diff, title in zip(axes.flat, diffs, titles, strict=True):
-        ax.imshow(diff, cmap=cmap, norm=norm)
-        ax.xaxis.tick_top()
-        ax.set_title(title)
-    legend_patches = [
-        mpatches.Patch(color=CORRECT_VALUE_COLOUR, label="Correct Value"),
-        mpatches.Patch(color=INCORRECT_VALUE_COLOUR, label="Incorrect Value"),
-    ]
+        # Special case: a reference that is not a multiple of 64 long has no
+        # valid segment size. Size 1 is then run anyway, so that the case
+        # fails with the shape error instead of being passed over.
+        segment_sizes = test_utils.valid_segment_sizes(len(reference), SWEPT_SEGMENT_SIZES) or [1]
+        for segment_size in segment_sizes:
+            print(f"Saved case {case_file.name}, segment size {segment_size}")
+            configuration = RunConfiguration(
+                comparison_mode=comparison_mode, segment_size=segment_size, thorough=thorough
+            )
+            case_passes = test_utils.run_test(reference, queries, configuration, settings)
+            # Run the case before combining the booleans. Otherwise `and`
+            # would skip it once all_pass is already false.
+            all_pass = all_pass and case_passes
+    return all_pass
 
-    # Add the legend to the figure (position it below the subplots)
-    fig.legend(handles=legend_patches, loc="upper center", ncol=2, fontsize=12)
-    plot_path = test_utils.output_directory(settings) / "by_data_file_single_query_diff.png"
-    plt.savefig(plot_path, dpi=150, bbox_inches="tight")
-    print(f"Saved matrix diff plot to {plot_path}")
-    plt.close()
-    return all(bool(np.all(diff)) for diff in diffs)
+
+@harness_test(in_default_set=True)
+def saved_regression_cases(settings: HarnessSettings) -> bool:
+    """Compare scores for every saved case in data_files/, at every segment size that fits."""
+    return _run_saved_cases(settings, thorough=False)
 
 
 @harness_test(in_default_set=False)
-def by_data_file(settings: HarnessSettings) -> bool:
-    """Compare scores for a saved data file and plot where each cost matrix differs."""
-    # failing_ints.txt, next to this file, is a known failing case in the same format.
-    file_path = SCRIPT_DIR / "passing_ints.txt"
-    with file_path.open() as data_file:
-        reference = [float(value) for value in data_file.readline().strip().split()]
-        queries = [[float(value) for value in line.strip().split()] for line in data_file]
-    # The saved file holds the reference and the queries together, but DTWax
-    # takes them as two separate files.
-    data_files = test_utils.write_data(reference, queries, test_utils.QueryFormat.BINARY)
-    shape = test_utils.DataShape(
-        ref_len=len(reference),
-        query_len=len(queries[0]),
-        num_queries=len(queries),
-        segment_size=2,
-    )
-    dtwax_output = test_utils.launch_DTWax(data_files, shape, settings.toolchain, thorough=True)
-    dtwax_scores = dtwax_output.scores
-    dtwax_matrices = test_utils.read_and_delete_debug_matrices(dtwax_output, shape)
-    python_scores: list[float] = []
-    for i, query in enumerate(queries):
-        python_score, python_matrix = test_utils.python_dtw_score_matrix(reference, query)
-        python_scores.append(python_score)
-        # Channel 0 is the cost matrix itself.
-        diff = dtwax_matrices[i][:, :, 0] != python_matrix
-        cmap = mcolors.ListedColormap([CORRECT_VALUE_COLOUR, INCORRECT_VALUE_COLOUR])
-        norm = mcolors.BoundaryNorm([0, 0.5, 1], cmap.N)
-        plt.imshow(diff, cmap=cmap, norm=norm)
-        plt.gca().xaxis.set_label_position("top")
-        plt.gca().xaxis.tick_top()
-        plt.xlabel("reference")
-        plt.ylabel("query")
-        cbar = plt.colorbar(label="Difference", ticks=[0, 1])
-        cbar.ax.set_yticklabels(["correct value", "incorrect value"])
-        plt.title("Matrix Differences")
-        plot_path = test_utils.output_directory(settings) / f"by_data_file_diff_{i}.png"
-        plt.savefig(plot_path)
-        print(f"Saved matrix diff plot to {plot_path}")
-        plt.close()
-
-    return all(
-        bool(python_score == dtwax_score)
-        for python_score, dtwax_score in zip(python_scores, dtwax_scores, strict=True)
-    )
+def saved_regression_cases_thorough(settings: HarnessSettings) -> bool:
+    """Compare scores and all four cost matrices for every saved case in data_files/."""
+    return _run_saved_cases(settings, thorough=True)
 
 
 @harness_test(in_default_set=True)

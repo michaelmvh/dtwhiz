@@ -16,6 +16,9 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import matplotlib.colors as mcolors
+import matplotlib.patches as mpatches
+import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
 from dtw import dtw
@@ -57,6 +60,19 @@ DEBUG_RUN_COMMAND_VARIABLE = "DTWAX_DEBUG_RUN_COMMAND"
 # The debug build writes its cost matrices into this directory, relative to
 # the directory it is run in, and does not create it.
 DEBUG_OUTPUT_DIRECTORY_NAME = "debug_output"
+
+# Where the saved regression cases live: small inputs that once exposed a
+# defect, or pin down a basic property, each in one text file.
+SAVED_CASES_DIR = REPOSITORY_ROOT / "data_files"
+
+# With --save-failing-cases, at most this many failing queries of one run are
+# saved. A defect usually fails every query alike, and a thorough case holds
+# eight cost matrices.
+MAX_FAILING_CASES_SAVED_PER_RUN = 10
+
+# Colours of the plot that shows where DTWax's cost matrices differ from dtw-python's.
+MATCHING_CELL_COLOUR = "#5ab4ac"
+MISMATCHING_CELL_COLOUR = "#d8b365"
 
 # Below this many cost matrix cells in total, dtw-python scores the queries
 # one after the other: starting worker processes would take longer than the
@@ -170,8 +186,10 @@ class HarnessSettings:
     """What is the same for every test of one run of the harness."""
 
     toolchain: DTWaxToolchain = REAL_DTWAX_TOOLCHAIN
-    # Where plots and other kept output go. Created on demand.
+    # Where saved failing cases and other kept output go. Created on demand.
     output_directory: Path = OUTPUT_DIR
+    # Whether to save the inputs and results of queries that fail, for later debugging.
+    save_failing_cases: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -277,7 +295,7 @@ def scratch_directory() -> Path:
 
 
 def output_directory(settings: HarnessSettings) -> Path:
-    """Return the directory for plots and other kept output, creating it if needed."""
+    """Return the directory for saved cases and other kept output, creating it if needed."""
     settings.output_directory.mkdir(parents=True, exist_ok=True)
     return settings.output_directory
 
@@ -307,25 +325,162 @@ def run_test(
     dtwax_output = launch_DTWax(
         data_files, shape, settings.toolchain, thorough=configuration.thorough
     )
+    dtwax_matrices: DebugCostMatrices | None = None
+    python_matrices: list[PythonCostMatrix] | None = None
     if configuration.thorough:
         python_scores_and_cost_matrices = launch_python_dtw_with_cost_matrices(
             reference_in_file, queries_in_file
         )
+        python_scores = [score for score, _matrix in python_scores_and_cost_matrices]
+        python_matrices = [
+            get_all_python_costs(matrix) for _score, matrix in python_scores_and_cost_matrices
+        ]
         dtwax_matrices = read_and_delete_debug_matrices(dtwax_output, shape)
-        dtwax_scores_and_cost_matrices = list(zip(dtwax_output.scores, dtwax_matrices, strict=True))
-        return compare_scores_and_matrices(
-            dtwax_scores_and_cost_matrices,
-            python_scores_and_cost_matrices,
+        queries_pass = compare_scores_and_matrices(
+            list(zip(dtwax_output.scores, dtwax_matrices, strict=True)),
+            list(zip(python_scores, python_matrices, strict=True)),
             configuration.comparison_mode,
         )
-    python_scores = launch_python_dtw(reference_in_file, queries_in_file)
-    return compare_scores(
-        dtwax_output.scores,
-        python_scores,
-        shape.query_len,
-        shape.ref_len,
-        configuration.comparison_mode,
+    else:
+        python_scores = launch_python_dtw(reference_in_file, queries_in_file)
+        queries_pass = compare_scores(
+            dtwax_output.scores,
+            python_scores,
+            shape.query_len,
+            shape.ref_len,
+            configuration.comparison_mode,
+        )
+
+    if settings.save_failing_cases:
+        failing_query_numbers = [number for number, passes in enumerate(queries_pass) if not passes]
+        for query_number in failing_query_numbers[:MAX_FAILING_CASES_SAVED_PER_RUN]:
+            case_directory = save_failing_case(
+                FailingCase(
+                    reference=reference_in_file,
+                    query=queries_in_file[query_number],
+                    query_number=query_number,
+                    dtwax_score=dtwax_output.scores[query_number],
+                    python_score=python_scores[query_number],
+                    dtwax_matrices=None if dtwax_matrices is None else dtwax_matrices[query_number],
+                    python_matrices=None
+                    if python_matrices is None
+                    else python_matrices[query_number],
+                ),
+                shape,
+                configuration,
+                settings,
+            )
+            print(f"Saved failing query {query_number} to {case_directory}")
+    return all(queries_pass)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class FailingCase:
+    """One query that DTWax got wrong, with everything known about it."""
+
+    reference: Float32Signal
+    query: Float32Signal
+    # The query's position among the queries of its run.
+    query_number: int
+    dtwax_score: float
+    python_score: float
+    # Both indexed as [query index, reference index, channel]; None unless the run was thorough.
+    dtwax_matrices: npt.NDArray[np.float32] | None
+    python_matrices: PythonCostMatrix | None
+
+
+def save_failing_case(
+    case: FailingCase, shape: DataShape, configuration: RunConfiguration, settings: HarnessSettings
+) -> Path:
+    """Save one failing query into a new directory under the output directory and return it.
+
+    The directory gets:
+    - case.txt: the reference and the query in the saved-case format. Copied
+      into data_files/, it becomes a regression case that
+      saved_regression_cases picks up.
+    - summary.txt: both scores, the shape and how the run was configured.
+    - matrices.npz and diffs.png, for a thorough run only: both sets of four
+      cost matrices, and a plot of the cells where they disagree.
+    """
+    failing_cases_directory = output_directory(settings) / "failing_cases"
+    failing_cases_directory.mkdir(exist_ok=True)
+    timestamp = time.strftime("%Y%m%d_%H%M%S")
+    # mkdtemp adds a random suffix, so two cases saved in the same second do not collide.
+    case_directory = Path(
+        tempfile.mkdtemp(
+            prefix=f"{timestamp}_ref{shape.ref_len}_query{shape.query_len}_",
+            dir=failing_cases_directory,
+        )
     )
+    write_saved_case(case.reference, case.query[np.newaxis, :], case_directory / "case.txt")
+    (case_directory / "summary.txt").write_text(
+        f"DTWax score: {case.dtwax_score!r}\n"
+        f"dtw-python score: {case.python_score!r}\n"
+        f"query number in its run: {case.query_number}\n"
+        f"{shape}\n"
+        f"{configuration}\n"
+        f"toolchain: {settings.toolchain}\n"
+    )
+    if case.dtwax_matrices is not None and case.python_matrices is not None:
+        np.savez_compressed(
+            case_directory / "matrices.npz",
+            dtwax_matrices=case.dtwax_matrices,
+            python_matrices=case.python_matrices,
+        )
+        save_matrix_differences_plot(
+            case.dtwax_matrices,
+            case.python_matrices,
+            configuration.comparison_mode,
+            case_directory / "diffs.png",
+            title=f"dtw-python: {case.python_score!r}, DTWax: {case.dtwax_score!r}",
+        )
+    return case_directory
+
+
+def save_matrix_differences_plot(
+    dtwax_matrices: npt.NDArray[np.float32],
+    python_matrices: PythonCostMatrix,
+    comparison_mode: ComparisonMode,
+    plot_file: Path,
+    title: str,
+) -> None:
+    """Plot, for each of the four cost matrices, which cells agree and which do not.
+
+    Agreement is judged as the comparison itself judges it, so a cell is
+    marked as a mismatch exactly when it made the test fail.
+    """
+    query_len, ref_len, _num_channels = python_matrices.shape
+    path_cells = score_comparison.num_path_cells_to_each_cell(query_len, ref_len)
+    colour_map = mcolors.ListedColormap([MISMATCHING_CELL_COLOUR, MATCHING_CELL_COLOUR])
+    colour_norm = mcolors.BoundaryNorm([0, 0.5, 1], colour_map.N)
+    figure, axes = plt.subplots(2, 2, figsize=(10, 10))
+    for channel, (axis, channel_name) in enumerate(
+        zip(axes.flat, DEBUG_CHANNEL_NAMES, strict=True)
+    ):
+        cells_agree = score_comparison.values_agree(
+            dtwax_matrices[:, :, channel],
+            python_matrices[:, :, channel],
+            path_cells,
+            comparison_mode,
+        )
+        axis.imshow(cells_agree, cmap=colour_map, norm=colour_norm, interpolation="nearest")
+        axis.xaxis.tick_top()
+        axis.xaxis.set_label_position("top")
+        axis.set_xlabel("reference index")
+        axis.set_ylabel("query index")
+        axis.set_title(f"{channel_name}: {int((~cells_agree).sum())} cells differ")
+    figure.suptitle(title, fontsize=14)
+    figure.legend(
+        handles=[
+            mpatches.Patch(color=MATCHING_CELL_COLOUR, label="matches dtw-python"),
+            mpatches.Patch(color=MISMATCHING_CELL_COLOUR, label="differs from dtw-python"),
+        ],
+        loc="lower center",
+        ncol=2,
+        fontsize=12,
+    )
+    figure.savefig(plot_file, dpi=150, bbox_inches="tight")
+    plt.close(figure)
 
 
 def read_debug_matrix(
@@ -515,6 +670,43 @@ def read_query_data(
         )
         raise DTWaxError(message)
     return values.reshape(-1, query_len)
+
+
+def write_saved_case(reference: Signal, queries: SignalBatch, file_path: Path) -> Path:
+    """Write a reference and queries as one text file in the saved-case format.
+
+    The first line is the reference and every following line is one query,
+    all written so that they read back as the same 32-bit floats.
+    """
+    lines = [as_float32_signal(reference), *as_float32_queries(queries)]
+    file_path.write_text("".join(_float32_values_as_text(line) + "\n" for line in lines))
+    return file_path
+
+
+def read_saved_case(file_path: Path) -> tuple[Float32Signal, Float32SignalBatch]:
+    """Read a saved case: the reference from the first line, one query from each further line.
+
+    The shape of the data is whatever the file holds. Raises DTWaxError if the
+    file has no reference, no query, or queries of unequal length.
+    """
+    lines = [line.split() for line in file_path.read_text().splitlines() if line.strip()]
+    if len(lines) < 2:  # noqa: PLR2004 (one reference line and at least one query line)
+        message = f"{file_path} must hold a reference line and at least one query line."
+        raise DTWaxError(message)
+    query_lengths = {len(line) for line in lines[1:]}
+    if len(query_lengths) != 1:
+        message = f"The queries in {file_path} have unequal lengths: {sorted(query_lengths)}."
+        raise DTWaxError(message)
+    return np.array(lines[0], dtype=np.float32), np.array(lines[1:], dtype=np.float32)
+
+
+def valid_segment_sizes(ref_len: int, candidate_segment_sizes: Sequence[int]) -> list[int]:
+    """Return the candidates for which `ref_len` is a whole number of 64 * segment_size tiles."""
+    return [
+        segment_size
+        for segment_size in candidate_segment_sizes
+        if ref_len % (WARP_SIZE * segment_size) == 0
+    ]
 
 
 def write_data(reference: Signal, queries: SignalBatch, query_format: QueryFormat) -> DataFiles:
@@ -718,19 +910,19 @@ def get_all_python_costs(python_costs: PythonCostMatrix) -> PythonCostMatrix:
 
 
 def compare_scores_and_matrices(
-    dtwax_results: list[tuple[float, DebugCostMatrices]],
+    dtwax_results: list[tuple[float, npt.NDArray[np.float32]]],
     python_results: list[tuple[float, PythonCostMatrix]],
     comparison_mode: ComparisonMode,
-) -> bool:
-    """Report whether every query's DTWax score and cost matrices match dtw-python's."""
+) -> list[bool]:
+    """Report, per query, whether DTWax's score and four cost matrices match dtw-python's.
+
+    Each result is a score and that query's matrices, indexed as
+    [query index, reference index, channel].
+    """
     print(f"Analyzing results (scores and cost matrices, {comparison_mode.value})")
     comparisons = [
-        compare_score_and_matrix(
-            dtwax_result, (python_score, get_all_python_costs(python_matrix)), comparison_mode
-        )
-        for dtwax_result, (python_score, python_matrix) in zip(
-            dtwax_results, python_results, strict=True
-        )
+        compare_score_and_matrix(dtwax_result, python_result, comparison_mode)
+        for dtwax_result, python_result in zip(dtwax_results, python_results, strict=True)
     ]
 
     print(f"{sum(comparisons)}/{len(comparisons)} queries were correctly processed")
@@ -738,7 +930,7 @@ def compare_scores_and_matrices(
         print("\033[92mTest passed.\033[0m")  # prints in green
     else:
         print("\033[91mTest failed.\033[0m")  # prints in red
-    return all(comparisons)
+    return comparisons
 
 
 def scores_agree(
@@ -764,8 +956,8 @@ def compare_scores(
     query_len: int,
     ref_len: int,
     comparison_mode: ComparisonMode,
-) -> bool:
-    """Report whether every DTWax score matches the dtw-python score of the same query."""
+) -> list[bool]:
+    """Report, per query, whether DTWax's score matches the dtw-python score."""
     print(f"Analyzing results (just the scores, {comparison_mode.value})")
     if len(dtwax_scores) != len(python_scores):
         message = f"DTWax printed {len(dtwax_scores)} scores for {len(python_scores)} queries."
@@ -784,7 +976,7 @@ def compare_scores(
         for query_number, dtwax_score, python_score in mismatches:
             print(f"Query {query_number}: DTWax {dtwax_score!r}, Python {python_score!r}")
 
-    return len(mismatches) == 0
+    return [bool(agreement) for agreement in agreements]
 
 
 def rankings_agree(
@@ -836,7 +1028,7 @@ def compare_matrix(
 
 
 def compare_score_and_matrix(
-    dtwax_result: tuple[float, DebugCostMatrices],
+    dtwax_result: tuple[float, npt.NDArray[np.float32]],
     python_result: tuple[float, PythonCostMatrix],
     comparison_mode: ComparisonMode,
 ) -> bool:

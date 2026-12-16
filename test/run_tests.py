@@ -11,6 +11,7 @@ import dataclasses
 import enum
 import os
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import test_utils
@@ -72,6 +73,21 @@ def build_argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--list", action="store_true", dest="list_tests", help="list every test and exit"
+    )
+    parser.add_argument(
+        "--save-failing-cases",
+        action="store_true",
+        help=(
+            "save each failing query (its input, both scores and, for tests that compare "
+            "cost matrices, both sets of matrices and a plot of where they differ) in "
+            "failing_cases/ under the output directory"
+        ),
+    )
+    parser.add_argument(
+        "--output-directory",
+        type=Path,
+        default=test_utils.OUTPUT_DIR,
+        help="where saved failing cases go (default: %(default)s)",
     )
     return parser
 
@@ -228,7 +244,11 @@ def main(
             run_all_tests=options.run_all_tests,
             registered_tests=registered_tests,
         )
-        settings = HarnessSettings(toolchain=test_utils.toolchain_from_environment(environment))
+        settings = HarnessSettings(
+            toolchain=test_utils.toolchain_from_environment(environment),
+            output_directory=options.output_directory,
+            save_failing_cases=options.save_failing_cases,
+        )
     except ValueError as error:
         parser.error(str(error))
 

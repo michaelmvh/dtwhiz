@@ -21,6 +21,10 @@ On a SLURM cluster, `sbatch run_tests.sh` passes its arguments on to `run_tests.
 
 The default set is the tests that are quick and need nothing from outside the repository. The others (whole cost matrix comparisons with the debug build, the performance test, the protein lookup test) run when named or with `--all`.
 
+`data_files/` holds saved regression cases: small inputs, one per text file, with the reference on the first line and one query on each further line. The `saved_regression_cases` test runs every file there at every segment size its reference length allows, so a new case is added by dropping a file in.
+
+With `--save-failing-cases`, every failing query (up to ten per run) is saved to its own directory under `test/test_output/failing_cases/` (or under `--output-directory`): `case.txt` in the same saved-case format, `summary.txt` with both scores and the shape, and, for tests that compare cost matrices, `matrices.npz` with both sets of matrices and `diffs.png` showing the cells where they differ.
+
 This will perform a number of builds and runs of DTWax and will verify the results by comparing the DTWax scores with the [dtw-python](https://pypi.org/project/dtw-python/) scores.
 
 Each test ends in one of three ways: it **passed**, it **failed** (the results did not match, or DTWax could not be built or run), or it was **skipped** because something it needs from outside the repository is missing (the reason is printed). The run ends with a summary such as `3 passed, 1 failed, 1 skipped (of 5 tests)`, and `run_tests.py` exits with code 1 if any test failed and 0 otherwise. Skipped tests do not change the exit code.

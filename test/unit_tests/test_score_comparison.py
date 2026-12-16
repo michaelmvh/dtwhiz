@@ -117,7 +117,7 @@ def test_exact_mode_is_refused_for_signals_that_32_bit_floats_would_round() -> N
     zeros_and_ones = np.array([[0, 1, 1, 0]], dtype=np.float32)
     score_comparison.require_exact_arithmetic(zeros_and_ones[0], zeros_and_ones)
 
-    with pytest.raises(ValueError, match="integer-valued"):
+    with pytest.raises(ValueError, match="not integers"):
         score_comparison.require_exact_arithmetic(
             zeros_and_ones[0], np.array([[0.5, 1.0, 1.0, 0.0]], dtype=np.float32)
         )

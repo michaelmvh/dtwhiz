@@ -401,19 +401,24 @@ namespace FullDTW
       }
 #endif
 
-      // For all ref batches > 0, except the last one
 #if REF_TILE_COUNT > 1
+      // ~~~~ The reference tiles between the first and the last ~~~~
       for (int ref_tile = 1; ref_tile < (REF_TILE_COUNT - 1); ref_tile++)
       {
-        // Initialize penalties
-        penalty_left = INFINITY;
+        // This tile's reference values
+        for (int i = 0; i < SEGMENT_SIZE; i++)
+        {
+          ref_segment[i] = ref[ref_tile * REF_TILE_SIZE + thread_id + i * WARP_SIZE];
+        }
+
+        // The row above this rectangle, and with it the diagonal of each thread's first cell
+        penalty_diag = INFINITY;
         if (query_batch == 0)
         {
           for (int i = 0; i < SEGMENT_SIZE; i++)
           {
             penalty_here[i] = INFINITY;
           }
-          penalty_diag = INFINITY;
         }
         else
         {
@@ -435,21 +440,23 @@ namespace FullDTW
           corner_diagonal_for_next_tile = __shfl_down(penalty_here[SEGMENT_SIZE - 1], WARP_SIZE_MINUS_ONE);
         }
 
-        // Load next WARP_SIZE query values from memory into new_query_val buffer
+        // The first WARP_SIZE query values of the batch, one per thread
         query_val = INFINITY;
         new_query_val = query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + thread_id];
-
-        // Initialize first thread's chunk
         if (thread_id == 0)
         {
           query_val = new_query_val;
-          penalty_left = penalty_last_col[0];
         }
         new_query_val = __shfl_down(new_query_val, 1);
-        for (int i = 0; i < SEGMENT_SIZE; i++)
+
+        // The cell to the left of each thread's first cell
+        penalty_left = INFINITY;
+        if (thread_id == 0)
         {
-          ref_segment[i] = ref[ref_tile * REF_TILE_SIZE + thread_id + i * WARP_SIZE];
+          // Row 0 of the last column of the tile to the left
+          penalty_left = penalty_last_col[0];
         }
+
         // Calculate full matrix in wavefront parallel manner, multiple cells per thread
         for (int wave = 1; wave <= NUM_WAVES; wave++)
         {
@@ -466,11 +473,13 @@ namespace FullDTW
             penalty_diag = penalty_left;
           }
 
+          // ~~~~ Update variables for next wave ~~~~
+
           // Load the next WARP_SIZE query values of this batch, if it has any left
           // (explained at the same place in the first tile's loop above).
           if (((wave & WARP_SIZE_MINUS_ONE) == 0) && (wave < QUERY_BATCH_SIZE))
           {
-            new_query_val = query_of_this_read[wave + thread_id + (query_batch * QUERY_BATCH_SIZE)];
+            new_query_val = query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + wave + thread_id];
           }
 
           // Pass next query_value to each thread
@@ -479,24 +488,9 @@ namespace FullDTW
           {
             query_val = new_query_val;
           }
-
-          // Save this tile's last column for the tile to the right: the values travel down
-          // the warp and are stored WARP_SIZE rows at a time (explained at the same place
-          // in the first tile's loop above).
-          // Special case: this tile also still reads penalty_last_col, which holds the last
-          // column of the tile to its left. The two do not collide: thread 0 reads row
-          // `wave` below, and the rows stored here end at row wave - WARP_SIZE.
-          last_col_penalty_shuffled = __shfl_down(last_col_penalty_shuffled, 1);
-          if (thread_id == WARP_SIZE_MINUS_ONE)
-          {
-            last_col_penalty_shuffled = penalty_here[SEGMENT_SIZE - 1];
-          }
-          if ((wave >= TWICE_WARP_SIZE_MINUS_ONE) && ((wave & WARP_SIZE_MINUS_ONE) == WARP_SIZE_MINUS_ONE))
-          {
-            penalty_last_col[(wave - TWICE_WARP_SIZE_MINUS_ONE) + thread_id] = last_col_penalty_shuffled;
-          }
-
           new_query_val = __shfl_down(new_query_val, 1);
+
+          // Transfer border cell info
           penalty_left = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
           // Thread 0's left neighbour is the last column of the tile to the left. The row
           // thread 0 computes on the next wave is row `wave`, and penalty_last_col has
@@ -508,9 +502,25 @@ namespace FullDTW
           {
             penalty_left = penalty_last_col[wave];
           }
+
+          // Save this tile's last column for the tile to the right: the values travel down
+          // the warp and are stored WARP_SIZE rows at a time (explained at the same place
+          // in the first tile's loop above).
+          // Special case: this tile also still reads penalty_last_col, which holds the last
+          // column of the tile to its left. The two do not collide: thread 0 reads row
+          // `wave` just above, and the rows stored here end at row wave - WARP_SIZE.
+          last_col_penalty_shuffled = __shfl_down(last_col_penalty_shuffled, 1);
+          if (thread_id == WARP_SIZE_MINUS_ONE)
+          {
+            last_col_penalty_shuffled = penalty_here[SEGMENT_SIZE - 1];
+          }
+          if ((wave >= TWICE_WARP_SIZE_MINUS_ONE) && ((wave & WARP_SIZE_MINUS_ONE) == WARP_SIZE_MINUS_ONE))
+          {
+            penalty_last_col[(wave - TWICE_WARP_SIZE_MINUS_ONE) + thread_id] = last_col_penalty_shuffled;
+          }
         }
 
-// write last row to smem
+        // Save this rectangle's last row for the query batch below
 #if QUERY_BATCH_COUNT > 1
         for (int i = 0; i < SEGMENT_SIZE; i++)
         {

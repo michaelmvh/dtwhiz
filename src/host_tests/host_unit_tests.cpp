@@ -4,6 +4,7 @@
 // There is no test framework: CHECK records a failure and carries on, each test is a
 // function called from main, and the exit code is 1 if any CHECK failed.
 
+#include "../include/batch_plan.hpp"
 #include "../include/reference_rearrangement.hpp"
 
 #include <cstddef>
@@ -94,11 +95,151 @@ namespace
     }
   }
 
+  // ~~~ Batch and stream planning ~~~
+
+  struct ReadsSentToStream
+  {
+    size_t batch_index;
+    size_t stream_index;
+    size_t first_read_index;
+    size_t read_count;
+    bool operator==(const ReadsSentToStream &) const = default;
+  };
+
+  // The driver's loop as it was written before batch_plan.hpp existed (in main.cpp,
+  // with int arithmetic), kept here as an independent statement of what is expected.
+  std::vector<ReadsSentToStream> planWithTheOriginalDriverLoop(int number_of_reads, int reads_per_stream, int stream_count)
+  {
+    std::vector<ReadsSentToStream> launches;
+    const int batch_count = (number_of_reads + (reads_per_stream * stream_count) - 1) / (reads_per_stream * stream_count);
+    for (int batch_id = 0; batch_id < batch_count; batch_id += 1)
+    {
+      int reads_in_batch = reads_per_stream * stream_count;
+      if (batch_id == batch_count - 1 && number_of_reads % (reads_per_stream * stream_count) != 0)
+      {
+        reads_in_batch = number_of_reads % (reads_per_stream * stream_count);
+      }
+      for (int stream_id = 0; (stream_id < stream_count) && (reads_in_batch != 0); stream_id += 1)
+      {
+        int reads_in_stream = 0;
+        if (reads_in_batch >= reads_per_stream)
+        {
+          reads_in_stream = reads_per_stream;
+          reads_in_batch -= reads_per_stream;
+        }
+        else
+        {
+          reads_in_stream = reads_in_batch;
+          reads_in_batch = 0;
+        }
+        launches.push_back({.batch_index = static_cast<size_t>(batch_id),
+                            .stream_index = static_cast<size_t>(stream_id),
+                            .first_read_index = static_cast<size_t>((batch_id * stream_count * reads_per_stream) + (stream_id * reads_per_stream)),
+                            .read_count = static_cast<size_t>(reads_in_stream)});
+      }
+    }
+    return launches;
+  }
+
+  // The way main.cpp uses batch_plan.hpp: streams in order, stopping at the first empty one.
+  std::vector<ReadsSentToStream> planWithBatchPlanHeader(size_t number_of_reads, size_t reads_per_stream, size_t stream_count)
+  {
+    std::vector<ReadsSentToStream> launches;
+    const size_t batch_count = countBatches(number_of_reads, reads_per_stream, stream_count);
+    for (size_t batch_index = 0; batch_index < batch_count; batch_index++)
+    {
+      for (size_t stream_index = 0; stream_index < stream_count; stream_index++)
+      {
+        const StreamWorkload workload = planStreamWorkload(batch_index, stream_index, number_of_reads, reads_per_stream, stream_count);
+        if (workload.read_count == 0)
+        {
+          break;
+        }
+        launches.push_back({.batch_index = batch_index,
+                            .stream_index = stream_index,
+                            .first_read_index = workload.first_read_index,
+                            .read_count = workload.read_count});
+      }
+    }
+    return launches;
+  }
+
+  void testBatchPlanMatchesTheOriginalDriverLoop()
+  {
+    // A small configuration, for every read count up to a few batches.
+    for (int number_of_reads = 0; number_of_reads <= 40; number_of_reads++)
+    {
+      CHECK(planWithBatchPlanHeader(static_cast<size_t>(number_of_reads), 4, 3) == planWithTheOriginalDriverLoop(number_of_reads, 4, 3));
+    }
+    // The driver's configuration (1024 reads per stream, 8 streams) around its boundaries.
+    for (const int number_of_reads : {1, 4, 1023, 1024, 1025, 8191, 8192, 8193, 9000, 16384, 20000})
+    {
+      CHECK(planWithBatchPlanHeader(static_cast<size_t>(number_of_reads), 1024, 8) == planWithTheOriginalDriverLoop(number_of_reads, 1024, 8));
+    }
+  }
+
+  // Independent of the original loop: every read is sent exactly once, in file order,
+  // and no launch is empty or larger than a stream can take.
+  void testBatchPlanSendsEveryReadExactlyOnce()
+  {
+    for (const size_t number_of_reads : {size_t{1}, size_t{7}, size_t{12}, size_t{13}, size_t{100}})
+    {
+      size_t next_expected_read = 0;
+      bool every_launch_is_valid = true;
+      for (const ReadsSentToStream &launch : planWithBatchPlanHeader(number_of_reads, 4, 3))
+      {
+        every_launch_is_valid = every_launch_is_valid && launch.first_read_index == next_expected_read && launch.read_count >= 1 && launch.read_count <= 4;
+        next_expected_read += launch.read_count;
+      }
+      CHECK(every_launch_is_valid);
+      CHECK(next_expected_read == number_of_reads);
+    }
+  }
+
+  void testBatchPlanEdgeCases()
+  {
+    CHECK(countBatches(0, 1024, 8) == 0);
+    CHECK(countBatches(1, 1024, 8) == 1);
+    CHECK(countBatches(8192, 1024, 8) == 1);
+    CHECK(countBatches(8193, 1024, 8) == 2);
+    // No streams, or no room in a stream: nothing can be sent, and nothing divides by zero.
+    CHECK(countBatches(5, 0, 8) == 0);
+    CHECK(countBatches(5, 1024, 0) == 0);
+
+    // 9000 reads: batch 0 is full; batch 1 has 808 reads, all on its first stream.
+    CHECK(planStreamWorkload(0, 7, 9000, 1024, 8).first_read_index == 7168);
+    CHECK(planStreamWorkload(0, 7, 9000, 1024, 8).read_count == 1024);
+    CHECK(planStreamWorkload(1, 0, 9000, 1024, 8).first_read_index == 8192);
+    CHECK(planStreamWorkload(1, 0, 9000, 1024, 8).read_count == 808);
+    CHECK(planStreamWorkload(1, 1, 9000, 1024, 8).read_count == 0);
+
+    // The plan is usable in constant expressions.
+    static_assert(countBatches(9000, 1024, 8) == 2);
+    static_assert(planStreamWorkload(1, 0, 9000, 1024, 8).read_count == 808);
+  }
+
+  // Three billion reads do not fit in an int; the plan must still be exact.
+  void testBatchPlanDoesNotOverflowForHugeReadCounts()
+  {
+    const size_t number_of_reads = 3'000'000'000;
+    const size_t batch_count = countBatches(number_of_reads, 1024, 8);
+    CHECK(batch_count == 366'211);
+    // 3'000'000'000 = 366'210 full batches of 8192 reads + 7'680 reads = 7 full streams + 512.
+    const StreamWorkload last_workload = planStreamWorkload(batch_count - 1, 7, number_of_reads, 1024, 8);
+    CHECK(last_workload.first_read_index == 2'999'999'488);
+    CHECK(last_workload.read_count == 512);
+  }
+
   void runAllTests()
   {
     testRearrangementOfTheDocumentedExample();
     testRearrangementWithSegmentSizeOneChangesNothing();
     testRearrangementForManyShapes();
+
+    testBatchPlanMatchesTheOriginalDriverLoop();
+    testBatchPlanSendsEveryReadExactlyOnce();
+    testBatchPlanEdgeCases();
+    testBatchPlanDoesNotOverflowForHugeReadCounts();
   }
 } // namespace
 

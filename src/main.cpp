@@ -35,6 +35,7 @@ All rights reserved.
 #include <unistd.h>
 #include <chrono>
 
+#include "include/batch_plan.hpp"
 #include "include/common.hpp"
 #include "include/datatypes.hpp"
 #include "include/data_dims.hpp"
@@ -208,59 +209,45 @@ int main(int argc, char **argv)
   // Shared memory size will be increased, L1 cache size will be decreased
   // (Optimization)
   ASSERT(hipDeviceSetCacheConfig(hipFuncCachePreferShared));
-  // Ceiling arithmetic to calculate total number of batches needed (last batch may be partially filled)
-  idxt batch_count = (NUM_READS + (BLOCK_NUM * STREAM_NUM) - 1) / (BLOCK_NUM * STREAM_NUM);
+  // batch_plan.hpp decides which reads go to which stream in which batch
+  // (the last batch may be partially filled).
+  const size_t batch_count = countBatches(NUM_READS, BLOCK_NUM, STREAM_NUM);
   std::cout << "Batch count: " << batch_count << " num_reads:" << NUM_READS
             << "\n";
   // For each batch:
-  for (idxt batch_id = 0; batch_id < batch_count; batch_id += 1)
+  for (size_t batch_id = 0; batch_id < batch_count; batch_id += 1)
   {
     std::cout << "Processing batch_id: " << batch_id << "\n";
-    // Number of reads that this batch is going to process
-    idxt rds_in_batch = (BLOCK_NUM * STREAM_NUM);
-    // Special processing for when the final batch is only partially filled
-    if (batch_id == batch_count - 1 && NUM_READS % (BLOCK_NUM * STREAM_NUM) != 0)
-    {
-      // Final batch gets the remaining reads
-      rds_in_batch = NUM_READS % (BLOCK_NUM * STREAM_NUM);
-    }
 
     // Each batch will process using streams
     // It will use up to STREAM_NUM number of streams, or
-    // as many as it takes to process the rds_in_batch (for a partially filled batch)
-    for (idxt stream_id = 0; (stream_id < STREAM_NUM) && (rds_in_batch != 0);
-         stream_id += 1)
+    // as many as it takes to process the remaining reads (for a partially filled batch)
+    for (size_t stream_id = 0; stream_id < STREAM_NUM; stream_id += 1)
     {
       // Each stream will process up to BLOCK_NUM amount of reads
-      idxt rds_in_stream;
-      if (rds_in_batch >= BLOCK_NUM)
+      const StreamWorkload workload = planStreamWorkload(batch_id, stream_id, NUM_READS, BLOCK_NUM, STREAM_NUM);
+      // Partially filled batch: this stream and the ones after it have nothing to do
+      if (workload.read_count == 0)
       {
-        rds_in_stream = BLOCK_NUM;
-        rds_in_batch -= BLOCK_NUM;
+        break;
       }
-      else
-      {
-        // Edge case: fewer than BLOCK_NUM reads remaining
-        rds_in_stream = rds_in_batch;
-        rds_in_batch = 0;
-      }
-      std::cout << "Issuing " << rds_in_stream
+      // Position in host_query of the first value of this stream's first read
+      const size_t first_query_value_index = workload.first_read_index * QUERY_LEN;
+      std::cout << "Issuing " << workload.read_count
                 << " reads (blocks) from base addr:"
-                << (batch_id * STREAM_NUM * BLOCK_NUM * QUERY_LEN) +
-                       (stream_id * BLOCK_NUM * QUERY_LEN)
+                << first_query_value_index
                 << " to stream_id " << stream_id << "\n";
       // Copy host_query to device_query
       // Move the queries from CPU to GPU
       ASSERT(hipMemcpyAsync(
           device_query[stream_id],
-          &host_query[(batch_id * STREAM_NUM * BLOCK_NUM * QUERY_LEN) +
-                      (stream_id * BLOCK_NUM * QUERY_LEN)],
-          (sizeof(value_ht) * static_cast<size_t>(QUERY_LEN * rds_in_stream + WARP_SIZE)),
+          &host_query[first_query_value_index],
+          (sizeof(value_ht) * (QUERY_LEN * workload.read_count + WARP_SIZE)),
           hipMemcpyHostToDevice, stream_var[stream_id]));
 
       // Launch the kernel
       distances<value_ht, idxt>(device_ref, device_query[stream_id],
-                                device_dist[stream_id], rds_in_stream,
+                                device_dist[stream_id], static_cast<idxt>(workload.read_count),
                                 stream_var[stream_id], device_last_row[stream_id]
 // MQ Debugging
 #ifdef HIP_DEBUG
@@ -272,9 +259,8 @@ int main(int argc, char **argv)
       // Copy the distance results back to the host
       // Move device_dist to host_dist
       ASSERT(hipMemcpyAsync(
-          &host_dist[(batch_id * STREAM_NUM * BLOCK_NUM) +
-                     (stream_id * BLOCK_NUM)],
-          device_dist[stream_id], (sizeof(value_ht) * static_cast<size_t>(rds_in_stream)),
+          &host_dist[workload.first_read_index],
+          device_dist[stream_id], (sizeof(value_ht) * workload.read_count),
           hipMemcpyDeviceToHost, stream_var[stream_id]));
 
 #ifdef HIP_DEBUG
@@ -282,7 +268,7 @@ int main(int argc, char **argv)
       ASSERT(hipMemcpyAsync(
           &host_debug_data[(stream_id * BLOCK_NUM * REF_LEN * QUERY_LEN)],
           d_debug_data[stream_id],
-          (sizeof(float4) * REF_LEN * QUERY_LEN * static_cast<size_t>(rds_in_stream)),
+          (sizeof(float4) * REF_LEN * QUERY_LEN * workload.read_count),
           hipMemcpyDeviceToHost,
           stream_var[stream_id]));
       // 0));

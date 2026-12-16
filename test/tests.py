@@ -83,6 +83,20 @@ def fast_sweep() -> bool:
     return _sweep(ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=False)
 
 
+def text_query_file() -> bool:
+    """Compare scores for queries given as a text file instead of the usual binary file.
+
+    Every other test writes binary queries, so this is the one that exercises
+    DTWax's text reader (`--query-format text`).
+    """
+    random_generator = np.random.default_rng()
+    reference = random_generator.random(128).astype(np.float32)
+    queries = random_generator.random((3, 128)).astype(np.float32)
+    return test_utils.run_test(
+        reference, queries, segment_size=2, query_format=test_utils.QueryFormat.TEXT
+    )
+
+
 def thorough_sweep() -> bool:
     """Compare scores and whole cost matrices over a grid of shapes."""
     ref_batch_counts = [1, 2, 5]
@@ -153,6 +167,7 @@ def protein_lookup_test() -> bool:
             len(templates),
             segment_size=8,
             query_batch_size=len(templates[0]),
+            query_format=test_utils.QueryFormat.BINARY,
         )
 
         print(stdout)
@@ -191,7 +206,9 @@ def debug_a_test() -> bool:
     random_generator = np.random.default_rng()
     reference = random_generator.integers(0, 2, ref_len, dtype=np.int32)
     queries = random_generator.integers(0, 2, (num_queries, query_len), dtype=np.int32)
-    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
+    ref_data_file, queries_data_file = test_utils.write_data(
+        reference, queries, test_utils.QueryFormat.BINARY
+    )
     dtwax_scores, std_out = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
@@ -201,6 +218,7 @@ def debug_a_test() -> bool:
         segment_size,
         query_batch_size,
         thorough=True,
+        query_format=test_utils.QueryFormat.BINARY,
     )
     dtwax_matrices = test_utils.process_stdout(
         std_out, len(reference), len(queries[0]), len(queries)
@@ -257,7 +275,9 @@ def performance_test() -> bool:
     random_generator = np.random.default_rng()
     reference = random_generator.random(ref_len).astype(np.float32)
     queries = random_generator.random((num_queries, query_len)).astype(np.float32)
-    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
+    ref_data_file, queries_data_file = test_utils.write_data(
+        reference, queries, test_utils.QueryFormat.BINARY
+    )
     _dtwax_scores, std_out = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
@@ -266,6 +286,7 @@ def performance_test() -> bool:
         num_queries,
         segment_size,
         query_batch_size,
+        query_format=test_utils.QueryFormat.BINARY,
     )
     for line in std_out:
         match = re.search(r"TIMING:\s([\d.]+)\sms\s\(concurrent_DTW_kernel_launch\)", line.strip())
@@ -288,7 +309,9 @@ def by_data_file_single_query() -> bool:
     query = queries[0]
     # The saved file holds the reference and the queries together, but DTWax
     # takes them as two separate files.
-    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
+    ref_data_file, queries_data_file = test_utils.write_data(
+        reference, queries, test_utils.QueryFormat.BINARY
+    )
     _dtwax_scores, dtwax_stdout = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
@@ -297,6 +320,7 @@ def by_data_file_single_query() -> bool:
         len(queries),
         segment_size,
         thorough=True,
+        query_format=test_utils.QueryFormat.BINARY,
     )
     dtwax_matrices = test_utils.process_stdout(
         dtwax_stdout, len(reference), len(queries[0]), len(queries)
@@ -355,7 +379,9 @@ def by_data_file() -> bool:
         queries = [[float(value) for value in line.strip().split()] for line in data_file]
     # The saved file holds the reference and the queries together, but DTWax
     # takes them as two separate files.
-    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
+    ref_data_file, queries_data_file = test_utils.write_data(
+        reference, queries, test_utils.QueryFormat.BINARY
+    )
     dtwax_scores, dtwax_stdout = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
@@ -364,6 +390,7 @@ def by_data_file() -> bool:
         len(queries),
         segment_size=2,
         thorough=True,
+        query_format=test_utils.QueryFormat.BINARY,
     )
     dtwax_matrices = test_utils.process_stdout(
         dtwax_stdout, len(reference), len(queries[0]), len(queries)
@@ -411,7 +438,9 @@ def random_ints_fast() -> bool:
     queries = random_generator.integers(0, 2, (num_queries, query_len), dtype=np.int32)
 
     # prep data and run
-    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
+    ref_data_file, queries_data_file = test_utils.write_data(
+        reference, queries, test_utils.QueryFormat.BINARY
+    )
     dtwax_scores, _ = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
@@ -421,8 +450,11 @@ def random_ints_fast() -> bool:
         segment_size,
         query_batch_size,
         thorough=False,
+        query_format=test_utils.QueryFormat.BINARY,
     )
-    python_scores = test_utils.launch_python_dtw(ref_data_file, queries_data_file)
+    python_scores = test_utils.launch_python_dtw(
+        test_utils.as_float32_signal(reference), test_utils.as_float32_queries(queries)
+    )
     return test_utils.compare_scores(dtwax_scores, python_scores)
 
 
@@ -436,7 +468,9 @@ def random_ints_thorough() -> bool:
     random_generator = np.random.default_rng()
     reference = random_generator.integers(0, 2, ref_len, dtype=np.int32)
     queries = random_generator.integers(0, 2, (num_queries, query_len), dtype=np.int32)
-    ref_data_file, queries_data_file = test_utils.write_data(reference, queries)
+    ref_data_file, queries_data_file = test_utils.write_data(
+        reference, queries, test_utils.QueryFormat.BINARY
+    )
     dtwax_scores, std_out = test_utils.launch_DTWax(
         ref_data_file,
         queries_data_file,
@@ -445,6 +479,7 @@ def random_ints_thorough() -> bool:
         num_queries,
         segment_size,
         thorough=True,
+        query_format=test_utils.QueryFormat.BINARY,
     )
     dtwax_matrices = test_utils.process_stdout(
         std_out, len(reference), len(queries[0]), len(queries)

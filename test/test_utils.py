@@ -1,6 +1,7 @@
 """Helpers that build and run DTWax and compare its results with dtw-python."""
 
 import atexit
+import enum
 import functools
 import math
 import multiprocessing as mp
@@ -17,10 +18,14 @@ import numpy as np
 import numpy.typing as npt
 from dtw import dtw
 
-# One signal: a reference or a single query.
+# One signal as a test supplies it: a reference or a single query.
 type Signal = Sequence[float] | npt.NDArray[np.floating | np.integer]
-# Several queries of equal length, one per row.
+# Several queries of equal length, one per row, as a test supplies them.
 type SignalBatch = Sequence[Sequence[float]] | npt.NDArray[np.floating | np.integer]
+# One signal as DTWax holds it in memory: 32-bit floats.
+type Float32Signal = npt.NDArray[np.float32]
+# Several queries as DTWax holds them in memory, indexed as [query number, query index].
+type Float32SignalBatch = npt.NDArray[np.float32]
 # A cost matrix from dtw-python, indexed as [query index, reference index].
 type PythonCostMatrix = npt.NDArray[np.float64]
 # DTWax debug output. For one query it is indexed as [query index, reference
@@ -34,6 +39,12 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 # such as plots. It is created on demand and ignored by git.
 OUTPUT_DIR = SCRIPT_DIR / "test_output"
 
+# Nine significant digits are enough to write any 32-bit float as decimal text
+# and read back exactly the same 32-bit float.
+FLOAT32_ROUND_TRIP_FORMAT = "{:.9g}"
+# The byte layout of a binary query file: little-endian 32-bit floats.
+BINARY_QUERY_DTYPE = np.dtype("<f4")
+
 # DTWax writes one `float4` per cost matrix cell: four 32-bit floats.
 FLOATS_PER_DEBUG_CELL = 4
 BYTES_PER_DEBUG_CELL = 16
@@ -41,6 +52,15 @@ BYTES_PER_DEBUG_CELL = 16
 
 class DTWaxError(RuntimeError):
     """Building or running DTWax failed, or its output was not what the harness expects."""
+
+
+class QueryFormat(enum.StrEnum):
+    """How a query file is encoded. The values are DTWax's `--query-format` arguments."""
+
+    # One query per line, values separated by spaces.
+    TEXT = "text"
+    # Raw little-endian 32-bit floats, query after query, with no header.
+    BINARY = "binary"
 
 
 @functools.cache
@@ -62,10 +82,18 @@ def output_directory() -> Path:
 
 
 def run_test(
-    reference: Signal, queries: SignalBatch, segment_size: int = 1, *, thorough: bool = False
+    reference: Signal,
+    queries: SignalBatch,
+    segment_size: int = 1,
+    *,
+    thorough: bool = False,
+    query_format: QueryFormat = QueryFormat.BINARY,
 ) -> bool:
     """Run DTWax and dtw-python on the same signals and report whether they agree."""
-    ref_data_file, queries_data_file = write_data(reference, queries)
+    ref_data_file, queries_data_file = write_data(reference, queries, query_format)
+    # dtw-python is given what the files hold, which is what DTWax will read.
+    reference_in_file = read_reference_data(ref_data_file)
+    queries_in_file = read_query_data(queries_data_file, query_format, query_len=len(queries[0]))
     dtwax_scores, dtwax_stdout = launch_DTWax(
         ref_data_file,
         queries_data_file,
@@ -74,17 +102,18 @@ def run_test(
         len(queries),
         segment_size,
         thorough=thorough,
+        query_format=query_format,
     )
     if thorough:
         python_scores_and_cost_matrices = launch_python_dtw_with_cost_matrices(
-            ref_data_file, queries_data_file
+            reference_in_file, queries_in_file
         )
         dtwax_matrices = process_stdout(dtwax_stdout, len(reference), len(queries[0]), len(queries))
         dtwax_scores_and_cost_matrices = list(zip(dtwax_scores, dtwax_matrices, strict=True))
         return compare_scores_and_matrices(
             dtwax_scores_and_cost_matrices, python_scores_and_cost_matrices
         )
-    python_scores = launch_python_dtw(ref_data_file, queries_data_file)
+    python_scores = launch_python_dtw(reference_in_file, queries_in_file)
     return compare_scores(dtwax_scores, python_scores)
 
 
@@ -126,23 +155,102 @@ def process_stdout(
     raise DTWaxError(message)
 
 
+def as_float32_signal(signal: Signal) -> Float32Signal:
+    """Convert one signal to the 32-bit floats that DTWax computes with."""
+    float32_signal = _as_float32(signal)
+    if float32_signal.ndim != 1:
+        message = f"A signal must be one-dimensional, but this one has shape {float32_signal.shape}"
+        raise ValueError(message)
+    _require_all_finite(float32_signal, "signal")
+    return float32_signal
+
+
+def as_float32_queries(queries: SignalBatch) -> Float32SignalBatch:
+    """Convert equally long queries to the 32-bit floats that DTWax computes with."""
+    float32_queries = _as_float32(queries)
+    if float32_queries.ndim != 2:  # noqa: PLR2004 (two axes: query number and query index)
+        message = (
+            "The queries must form a table with one query per row, "
+            f"but they have shape {float32_queries.shape}"
+        )
+        raise ValueError(message)
+    _require_all_finite(float32_queries, "queries")
+    return float32_queries
+
+
+def _as_float32(values: Signal | SignalBatch) -> npt.NDArray[np.float32]:
+    # A value too large for a 32-bit float becomes infinity here without a
+    # warning, and `_require_all_finite` then rejects it.
+    with np.errstate(over="ignore"):
+        return np.asarray(values, dtype=np.float32)
+
+
+def _require_all_finite(values: npt.NDArray[np.float32], description: str) -> None:
+    # Special case: DTWax's text reader cannot read "inf" or "nan", and a value
+    # too large for a 32-bit float would silently become infinity.
+    if not np.all(np.isfinite(values)):
+        message = f"The {description} must hold only finite values that fit in a 32-bit float."
+        raise ValueError(message)
+
+
+def _float32_values_as_text(values: Float32Signal) -> str:
+    return " ".join(FLOAT32_ROUND_TRIP_FORMAT.format(value) for value in values)
+
+
 def write_reference_data(reference: Signal, file_path: Path) -> Path:
-    """Write the reference as one line of text."""
-    with file_path.open("w") as file:
-        file.write(" ".join(f"{x:.5f}" for x in reference) + "\n")
+    """Write the reference as one line of text that reads back as the same 32-bit floats."""
+    file_path.write_text(_float32_values_as_text(as_float32_signal(reference)) + "\n")
     return file_path
 
 
-def write_query_data(queries: SignalBatch, file_path: Path) -> Path:
-    """Write the queries as text, one query per line."""
-    # TODO(test-harness-repair): DTWax now reads the query file as raw float32
-    # binary, but this still writes text.
-    with file_path.open("w") as file:
-        file.writelines(" ".join(f"{x:.5f}" for x in query) + "\n" for query in queries)
+def write_query_data(queries: SignalBatch, file_path: Path, query_format: QueryFormat) -> Path:
+    """Write the queries in the given format, with no loss against their 32-bit float values."""
+    float32_queries = as_float32_queries(queries)
+    match query_format:
+        case QueryFormat.TEXT:
+            file_path.write_text(
+                "".join(_float32_values_as_text(query) + "\n" for query in float32_queries)
+            )
+        case QueryFormat.BINARY:
+            # Row-major: all of query 0, then all of query 1, and so on.
+            file_path.write_bytes(float32_queries.astype(BINARY_QUERY_DTYPE).tobytes(order="C"))
     return file_path
 
 
-def write_data(reference: Signal, queries: SignalBatch) -> tuple[Path, Path]:
+def read_reference_data(file_path: Path) -> Float32Signal:
+    """Read a reference file as the 32-bit floats that DTWax reads from it."""
+    lines = file_path.read_text().splitlines()
+    if len(lines) != 1:
+        message = f"{file_path} must hold the reference on exactly one line, not {len(lines)}."
+        raise DTWaxError(message)
+    return np.array(lines[0].split(), dtype=np.float32)
+
+
+def read_query_data(
+    file_path: Path, query_format: QueryFormat, query_len: int
+) -> Float32SignalBatch:
+    """Read a query file as the 32-bit floats that DTWax reads from it, one query per row."""
+    match query_format:
+        case QueryFormat.TEXT:
+            values = np.array(file_path.read_text().split(), dtype=np.float32)
+        case QueryFormat.BINARY:
+            data = file_path.read_bytes()
+            if len(data) % BINARY_QUERY_DTYPE.itemsize != 0:
+                message = f"{file_path} holds {len(data)} bytes, which is not whole 32-bit floats."
+                raise DTWaxError(message)
+            values = np.frombuffer(data, dtype=BINARY_QUERY_DTYPE).astype(np.float32)
+    if len(values) % query_len != 0:
+        message = (
+            f"{file_path} holds {len(values)} values, "
+            f"which is not a whole number of queries of length {query_len}."
+        )
+        raise DTWaxError(message)
+    return values.reshape(-1, query_len)
+
+
+def write_data(
+    reference: Signal, queries: SignalBatch, query_format: QueryFormat
+) -> tuple[Path, Path]:
     """Write the reference and the queries to temporary files and return both paths.
 
     Each call overwrites the files of the previous one.
@@ -150,7 +258,7 @@ def write_data(reference: Signal, queries: SignalBatch) -> tuple[Path, Path]:
     ref_data_file = scratch_directory() / "reference.data"
     write_reference_data(reference, ref_data_file)
     query_data_file = scratch_directory() / "queries.data"
-    write_query_data(queries, query_data_file)
+    write_query_data(queries, query_data_file, query_format)
     return ref_data_file, query_data_file
 
 
@@ -166,6 +274,7 @@ def launch_DTWax(  # noqa: N802, PLR0913, PLR0917
     query_batch_size: int = 64,
     *,
     thorough: bool = False,
+    query_format: QueryFormat,
 ) -> tuple[list[float], list[str]]:
     """Build DTWax for the given data shape, run it, and return its scores and output lines.
 
@@ -207,9 +316,17 @@ def launch_DTWax(  # noqa: N802, PLR0913, PLR0917
     print("Running DTWax  ")
     start_time = time.perf_counter()
     try:
-        # The command is the binary built above with two data file paths.
+        # The command is the binary built above with two data file paths and
+        # the query file's format, which is always stated and never left to
+        # the binary's default.
         result = subprocess.run(  # noqa: S603
-            [str(main_executable), str(ref_data_file), str(queries_data_file)],
+            [
+                str(main_executable),
+                str(ref_data_file),
+                str(queries_data_file),
+                "--query-format",
+                query_format.value,
+            ],
             capture_output=True,
             text=True,
             check=True,
@@ -233,38 +350,25 @@ def launch_DTWax(  # noqa: N802, PLR0913, PLR0917
     return scores, dtwax_stdout
 
 
-def read_data(
-    ref_data_file: Path, queries_data_file: Path
-) -> tuple[list[float], list[list[float]]]:
-    """Read back the reference and the queries that `write_data` wrote."""
-    with ref_data_file.open() as file:
-        reference = [float(value) for value in file.readline().strip().split()]
-    with queries_data_file.open() as file:
-        queries = [[float(value) for value in line.strip().split()] for line in file]
-    return reference, queries
-
-
-def launch_python_dtw(ref_data_file: Path, queries_data_file: Path) -> list[np.float32]:
-    """Score every query in the data files against the reference with dtw-python."""
+def launch_python_dtw(reference: Float32Signal, queries: Float32SignalBatch) -> list[np.float32]:
+    """Score every query against the reference with dtw-python."""
     print("Running dtw-python", end="\r")
     start_time = time.perf_counter()
-    reference, queries = read_data(ref_data_file, queries_data_file)
     with mp.Pool(processes=min(len(queries), mp.cpu_count())) as pool:
-        python_scores = pool.map(functools.partial(python_dtw_score, reference), queries)
+        python_scores = pool.map(functools.partial(python_dtw_score, reference), list(queries))
     print(f"dtw-python ran in {(time.perf_counter() - start_time) * 1000:.2f} ms")
     return python_scores
 
 
 def launch_python_dtw_with_cost_matrices(
-    ref_data_file: Path, queries_data_file: Path
+    reference: Float32Signal, queries: Float32SignalBatch
 ) -> list[tuple[np.float32, PythonCostMatrix]]:
     """Like `launch_python_dtw`, but also return each query's cost matrix."""
     print("Running dtw-python", end="\r")
     start_time = time.perf_counter()
-    reference, queries = read_data(ref_data_file, queries_data_file)
     with mp.Pool(processes=min(len(queries), mp.cpu_count())) as pool:
         python_scores_and_cost_matrices = pool.map(
-            functools.partial(python_dtw_score_matrix, reference), queries
+            functools.partial(python_dtw_score_matrix, reference), list(queries)
         )
     print(f"dtw-python ran in {(time.perf_counter() - start_time) * 1000:.2f} ms")
     return python_scores_and_cost_matrices

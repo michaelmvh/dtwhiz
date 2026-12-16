@@ -28,6 +28,7 @@ def main() -> None:
     # Comment out the tests you want to skip here in this list
     tests_to_run: list[TestFunction] = [
         # tests.fast_sweep,
+        # tests.text_query_file,
         # tests.thorough_sweep,
         # tests.rlarge_qlarge,
         tests.protein_lookup_test,

@@ -14,7 +14,9 @@ def test_write_data_puts_the_temporary_files_outside_the_repository() -> None:
     """The data files of a run must not appear in the source tree."""
     repository_root = test_utils.SCRIPT_DIR.parent
 
-    ref_data_file, queries_data_file = test_utils.write_data([1.0, 2.0], [[3.0, 4.0]])
+    ref_data_file, queries_data_file = test_utils.write_data(
+        [1.0, 2.0], [[3.0, 4.0]], test_utils.QueryFormat.BINARY
+    )
 
     for data_file in (ref_data_file, queries_data_file):
         assert data_file.is_file()

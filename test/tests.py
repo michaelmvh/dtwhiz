@@ -1,4 +1,10 @@
-"""The DTWax tests. run_tests.py chooses which of them to run."""
+"""The DTWax tests. run_tests.py chooses which of them to run.
+
+Each test is registered with `@harness_test`, which also says whether it
+belongs to the default set: the tests that are quick, need nothing from
+outside the repository, and together cover scores for a grid of shapes, both
+query file formats and exact results on 0/1 signals.
+"""
 
 import functools
 import multiprocessing as mp
@@ -17,6 +23,7 @@ from scipy.stats import spearmanr
 
 import test_utils
 from score_comparison import ComparisonMode
+from test_registry import HarnessTestRegistry
 from test_utils import RunConfiguration
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -24,6 +31,10 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 # Colours of the plots that show where DTWax's cost matrix differs from dtw-python's.
 CORRECT_VALUE_COLOUR = "#5ab4ac"
 INCORRECT_VALUE_COLOUR = "#d8b365"
+
+# Every test below adds itself to this registry with `@harness_test`.
+REGISTRY = HarnessTestRegistry()
+harness_test = REGISTRY.register
 
 
 def _run_random_floats(
@@ -89,6 +100,7 @@ def _sweep(
     return all_pass
 
 
+@harness_test(in_default_set=False)
 def rlarge_qlarge() -> bool:
     """Check one large shape, with lengths similar to a protein squiggle and its templates."""
     # numbers chosen to be similar to protein squiggle/template lens, rounded up to a multiple of 64
@@ -98,6 +110,7 @@ def rlarge_qlarge() -> bool:
     return _run_random_floats(2560, 320, num_queries=20, configuration=configuration)
 
 
+@harness_test(in_default_set=True)
 def fast_sweep() -> bool:
     """Compare scores only, over a grid of shapes with many queries each."""
     ref_batch_counts = [1, 2, 5]
@@ -107,6 +120,7 @@ def fast_sweep() -> bool:
     return _sweep(ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=False)
 
 
+@harness_test(in_default_set=True)
 def text_query_file() -> bool:
     """Compare scores for queries given as a text file instead of the usual binary file.
 
@@ -121,6 +135,7 @@ def text_query_file() -> bool:
     return _run_random_floats(128, 128, num_queries=3, configuration=configuration)
 
 
+@harness_test(in_default_set=False)
 def thorough_sweep() -> bool:
     """Compare scores and whole cost matrices over a grid of shapes."""
     ref_batch_counts = [1, 2, 5]
@@ -130,6 +145,7 @@ def thorough_sweep() -> bool:
     return _sweep(ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=True)
 
 
+@harness_test(in_default_set=False)
 def protein_lookup_test() -> bool:
     """Rank protein templates against one simulated squiggle with DTWax and with dtw-python."""
     # TODO(test-harness-repair): aminoscribe is a lab package that is not on
@@ -213,6 +229,7 @@ def protein_lookup_test() -> bool:
     return True
 
 
+@harness_test(in_default_set=False)
 def debug_a_test() -> bool:
     """Compare scores and all four cost matrices exactly, for one hand-picked shape of 0/1 signals.
 
@@ -238,6 +255,7 @@ def debug_a_test() -> bool:
     return _run_random_zeros_and_ones(ref_len, query_len, num_queries, configuration)
 
 
+@harness_test(in_default_set=False)
 def performance_test() -> bool:
     """Print how long the DTWax kernel takes on a large batch of queries."""
     print("This is the performance test")
@@ -276,6 +294,7 @@ def performance_test() -> bool:
     raise test_utils.DTWaxError(message)
 
 
+@harness_test(in_default_set=False)
 def by_data_file_single_query() -> bool:
     """Compare all four cost matrices for the first query of a saved data file, and plot them."""
     segment_size = 1
@@ -350,6 +369,7 @@ def by_data_file_single_query() -> bool:
     return all(bool(np.all(diff)) for diff in diffs)
 
 
+@harness_test(in_default_set=False)
 def by_data_file() -> bool:
     """Compare scores for a saved data file and plot where each cost matrix differs."""
     # failing_ints.txt, next to this file, is a known failing case in the same format.
@@ -404,6 +424,7 @@ def by_data_file() -> bool:
     )
 
 
+@harness_test(in_default_set=True)
 def random_ints_fast() -> bool:
     """Compare scores only, exactly, for random 0/1 signals at a realistic protein shape."""
     # The median full resolution protein squiggle length is 64 * 410.
@@ -417,6 +438,7 @@ def random_ints_fast() -> bool:
     )
 
 
+@harness_test(in_default_set=False)
 def random_ints_thorough() -> bool:
     """Compare scores and all four cost matrices exactly, for random 0/1 signals."""
     configuration = RunConfiguration(comparison_mode=ComparisonMode.EXACT, thorough=True)

@@ -9,23 +9,24 @@ The harness targets Python 3.14. Its dependencies are declared in `pyproject.tom
 uv sync
 ```
 
-To activate the environment:
-```
-source .venv/bin/activate
-```
-
 ### Running tests
-Then the test suite can be run from `test/` using:
+The test suite is run from `test/`:
 ```
-python3 run_tests.py
+uv run python run_tests.py                  # the default set
+uv run python run_tests.py --list           # every test, and whether it is in the default set
+uv run python run_tests.py fast_sweep text_query_file   # the named tests, in this order
+uv run python run_tests.py --all            # every test
 ```
+On a SLURM cluster, `sbatch run_tests.sh` passes its arguments on to `run_tests.py` in the same way.
+
+The default set is the tests that are quick and need nothing from outside the repository. The others (whole cost matrix comparisons with the debug build, the performance test, the protein lookup test) run when named or with `--all`.
 
 This will perform a number of builds and runs of DTWax and will verify the results by comparing the DTWax scores with the [dtw-python](https://pypi.org/project/dtw-python/) scores.
 
 Each test ends in one of three ways: it **passed**, it **failed** (the results did not match, or DTWax could not be built or run), or it was **skipped** because something it needs from outside the repository is missing (the reason is printed). The run ends with a summary such as `3 passed, 1 failed, 1 skipped (of 5 tests)`, and `run_tests.py` exits with code 1 if any test failed and 0 otherwise. Skipped tests do not change the exit code.
 
 ### Adding tests
-Tests are functions in `test/tests.py`; helpers for building and running DTWax and for comparing its results live in `test/test_utils.py` and `test/score_comparison.py`. A test returns `True` if it passed and `False` if it failed, and raises `test_utils.PrerequisiteMissingError` with a reason to be reported as skipped.
+Tests are functions in `test/tests.py`, registered with the `@harness_test(in_default_set=...)` decorator; helpers for building and running DTWax and for comparing its results live in `test/test_utils.py` and `test/score_comparison.py`. A test returns `True` if it passed and `False` if it failed, and raises `test_utils.PrerequisiteMissingError` with a reason to be reported as skipped.
 
 ### Testing the harness itself
 The harness has its own unit tests in `test/unit_tests`, which need no GPU:

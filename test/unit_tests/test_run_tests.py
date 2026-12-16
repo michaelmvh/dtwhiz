@@ -5,6 +5,7 @@ import pytest
 import run_tests
 import test_utils
 from run_tests import HarnessTestOutcome, OutcomeStatus
+from test_registry import HarnessTestFunction, RegisteredTest
 
 
 def passing_test() -> bool:
@@ -89,14 +90,12 @@ def test_every_selected_test_runs_even_after_a_failure() -> None:
     ],
 )
 def test_exit_code_is_non_zero_exactly_when_a_test_failed(
-    tests_to_run: list[run_tests.TestFunction],
-    expected_exit_code: int,
-    monkeypatch: pytest.MonkeyPatch,
+    tests_to_run: list[HarnessTestFunction], expected_exit_code: int
 ) -> None:
     """Failures, including build failures, give exit code 1; skips alone do not."""
-    monkeypatch.setattr(run_tests, "selected_tests", lambda: tests_to_run)
+    registered_tests = [RegisteredTest(test, in_default_set=True) for test in tests_to_run]
 
-    assert run_tests.main() == expected_exit_code
+    assert run_tests.main([], registered_tests) == expected_exit_code
 
 
 def test_summary_names_each_test_that_did_not_pass_with_its_reason(

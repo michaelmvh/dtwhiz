@@ -1,15 +1,24 @@
-"""Run the selected DTWax tests, print a summary, and exit non-zero if any test failed."""
+"""Run the selected DTWax tests, print a summary, and exit non-zero if any test failed.
 
+python run_tests.py                 run the default set
+python run_tests.py --list          list every test and whether it is in the default set
+python run_tests.py NAME [NAME ...] run the named tests, in the order given
+python run_tests.py --all           run every test
+"""
+
+import argparse
 import dataclasses
 import enum
 import sys
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 import test_utils
 import tests
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from test_registry import HarnessTestFunction, RegisteredTest
 
 GREEN = "\033[92m"
 RED = "\033[91m"
@@ -18,19 +27,6 @@ END_COLOUR = "\033[0m"
 
 EXIT_CODE_NO_TEST_FAILED = 0
 EXIT_CODE_SOME_TEST_FAILED = 1
-
-
-class TestFunction(Protocol):
-    """A test: a named function that takes no arguments and returns whether it passed.
-
-    A test that cannot run here raises test_utils.PrerequisiteMissingError instead.
-    """
-
-    __name__: str
-
-    def __call__(self) -> bool:
-        """Run the test and return whether it passed."""
-        ...
 
 
 class OutcomeStatus(enum.Enum):
@@ -52,25 +48,67 @@ class HarnessTestOutcome:
     reason: str = ""
 
 
-def selected_tests() -> list[TestFunction]:
-    """Return the tests to run."""
-    # Comment out the tests you want to skip here in this list
-    return [
-        # tests.fast_sweep,
-        # tests.text_query_file,
-        # tests.thorough_sweep,
-        # tests.rlarge_qlarge,
-        tests.protein_lookup_test,
-        # tests.random_ints_fast,
-        # tests.random_ints_thorough,
-        # tests.by_data_file,
-        # tests.by_data_file_single_query,
-        # tests.debug_a_test,
-        # tests.performance_test
-    ]
+def build_argument_parser() -> argparse.ArgumentParser:
+    """Return the command line parser of run_tests.py."""
+    parser = argparse.ArgumentParser(
+        description=(
+            "Build and run DTWax for each selected test and compare its results with dtw-python. "
+            "Exits with code 1 if any test failed."
+        )
+    )
+    parser.add_argument(
+        "test_names",
+        nargs="*",
+        metavar="TEST_NAME",
+        help="tests to run, in this order (default: the default set, see --list)",
+    )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        dest="run_all_tests",
+        help="run every test, not only the default set",
+    )
+    parser.add_argument(
+        "--list", action="store_true", dest="list_tests", help="list every test and exit"
+    )
+    return parser
 
 
-def run_one_test(test: TestFunction) -> HarnessTestOutcome:
+def select_tests(
+    test_names: Sequence[str], *, run_all_tests: bool, registered_tests: Sequence[RegisteredTest]
+) -> list[RegisteredTest]:
+    """Return the tests that the command line asks for.
+
+    Raises ValueError for a name that is not a test, and for names given together with --all.
+    """
+    if run_all_tests:
+        if test_names:
+            message = "Give either test names or --all, not both."
+            raise ValueError(message)
+        return list(registered_tests)
+    if not test_names:
+        return [test for test in registered_tests if test.in_default_set]
+
+    test_of_name = {test.name: test for test in registered_tests}
+    unknown_names = [name for name in test_names if name not in test_of_name]
+    if unknown_names:
+        message = (
+            f"No test is named {', '.join(unknown_names)}. "
+            f"The tests are: {', '.join(test_of_name)}."
+        )
+        raise ValueError(message)
+    return [test_of_name[name] for name in test_names]
+
+
+def print_test_list(registered_tests: Sequence[RegisteredTest]) -> None:
+    """Print every test with its one-line description, marking the default set."""
+    name_width = max((len(test.name) for test in registered_tests), default=0)
+    for test in registered_tests:
+        marker = "default" if test.in_default_set else "       "
+        print(f"{test.name:<{name_width}}  {marker}  {test.summary}")
+
+
+def run_one_test(test: HarnessTestFunction) -> HarnessTestOutcome:
     """Run one test and turn what happened into an outcome.
 
     Only the harness's own error types are turned into outcomes. Any other
@@ -92,7 +130,7 @@ def run_one_test(test: TestFunction) -> HarnessTestOutcome:
     )
 
 
-def run_tests(tests_to_run: Sequence[TestFunction]) -> list[HarnessTestOutcome]:
+def run_tests(tests_to_run: Sequence[HarnessTestFunction]) -> list[HarnessTestOutcome]:
     """Run the tests one after the other and return one outcome for each."""
     outcomes: list[HarnessTestOutcome] = []
     for test_number, test in enumerate(tests_to_run, start=1):
@@ -155,9 +193,30 @@ def exit_code_for(outcomes: Sequence[HarnessTestOutcome]) -> int:
     return EXIT_CODE_NO_TEST_FAILED
 
 
-def main() -> int:
-    """Run the selected tests, print the summary and return the exit code."""
-    outcomes = run_tests(selected_tests())
+def main(
+    arguments: Sequence[str] | None = None,
+    registered_tests: Sequence[RegisteredTest] = tests.REGISTRY.tests,
+) -> int:
+    """Run the tests that the command line selects, print the summary, return the exit code.
+
+    `arguments` defaults to the process's command line. A usage error exits
+    with argparse's code 2, which no test outcome produces.
+    """
+    parser = build_argument_parser()
+    options = parser.parse_args(arguments)
+    if options.list_tests:
+        print_test_list(registered_tests)
+        return EXIT_CODE_NO_TEST_FAILED
+    try:
+        selected_tests = select_tests(
+            options.test_names,
+            run_all_tests=options.run_all_tests,
+            registered_tests=registered_tests,
+        )
+    except ValueError as error:
+        parser.error(str(error))
+
+    outcomes = run_tests([test.function for test in selected_tests])
     print_summary(outcomes)
     return exit_code_for(outcomes)
 

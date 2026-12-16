@@ -40,7 +40,7 @@ using value_ht = float;
 #define SQRT(a) sqrtf(a)      // a is to be float
 #define GT(a, b) ((a) > (b))
 
-#define BLOCK_NUM 1024 // Multiple of 104 (CUs)
+#define BLOCK_NUM 1024 // Reads per kernel launch on one stream, one GPU block each
 #define STREAM_NUM 8   //16
 
 #endif

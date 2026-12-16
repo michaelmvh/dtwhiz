@@ -61,47 +61,17 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
   std::cout << "# elapsed time (" << #label << "): " << delta##label.count() \
             << "s" << std::endl;
 #else
+// Also destroys the two events that TIMERSTART(label) created.
 #define TIMERSTOP(label)                                                \
   ASSERT(hipSetDevice(0));                                              \
   ASSERT(hipEventRecord(stop##label, 0));                               \
   ASSERT(hipEventSynchronize(stop##label));                             \
   ASSERT(hipEventElapsedTime(&time##label, start##label, stop##label)); \
   std::cout << "TIMING: " << time##label << " ms (" << #label << ")"    \
-            << std::endl;
+            << std::endl;                                               \
+  ASSERT(hipEventDestroy(start##label));                                \
+  ASSERT(hipEventDestroy(stop##label));
 #endif
-
-#ifdef __HIPCC__
-#define HIPERR                                                      \
-  {                                                                 \
-    hipError_t err;                                                 \
-    if ((err = hipGetLastError()) != hipSuccess)                    \
-    {                                                               \
-      std::cout << "HIP error: " << hipGetErrorString(err) << " : " \
-                << __FILE__ << ", line " << __LINE__ << std::endl;  \
-      exit(1);                                                      \
-    }                                                               \
-  }
-#endif
-
-//------------------------------------------------------------time
-// macros-----------------------------------------------------//
-#define TIMERSTART_HIP(label)            \
-  ASSERT(hipSetDevice(0));               \
-  hipEvent_t start##label;               \
-  hipEvent_t stop##label;                \
-  float time##label;                     \
-  ASSERT(hipEventCreate(&start##label)); \
-  ASSERT(hipEventCreate(&stop##label));  \
-  ASSERT(hipEventRecord(start##label, 0));
-
-#define TIMERSTOP_HIP(label, NUM_READS)                                 \
-  ASSERT(hipSetDevice(0));                                              \
-  ASSERT(hipEventRecord(stop##label, 0));                               \
-  ASSERT(hipEventSynchronize(stop##label));                             \
-  ASSERT(hipEventElapsedTime(&time##label, start##label, stop##label)); \
-  std::cout << "TIMING: " << time##label << " ms "                      \
-            << ((QUERY_LEN / (time##label * 1e3)) * (NUM_READS) / 10)   \
-            << " Mbps (" << #label << ")" << std::endl;
 
 //..........................................................other
 // macros.......................................................//
@@ -123,6 +93,4 @@ inline void gpuAssert(hipError_t code, const char *file, int line,
   }
 }
 
-// safe division
-#define SDIV(x, y) (((x) + (y) - 1) / (y))
 #endif

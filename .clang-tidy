@@ -7,7 +7,6 @@ Checks: >
   performance-*,
   readability-*,
   -bugprone-easily-swappable-parameters,
-  -bugprone-implicit-widening-of-multiplication-result,
   -bugprone-signed-bitwise,
   -modernize-avoid-c-arrays,
   -modernize-loop-convert,
@@ -23,13 +22,6 @@ Checks: >
 # bugprone-easily-swappable-parameters
 #   The kernel and its launcher take several buffers of the same pointer type
 #   (ref, query, dist). Changing those signatures is a kernel change, not hygiene.
-# bugprone-implicit-widening-of-multiplication-result
-#   KNOWN PROBLEM, NOT A STYLE CHOICE. Sizes and offsets such as
-#   NUM_READS * QUERY_LEN are multiplied as int and only then widened, so they
-#   overflow for large inputs. The check finds a few of those places in main.cpp
-#   and read_from_binary.hpp, but the same arithmetic is in the kernel's indexing,
-#   where it is not flagged. Fixing only the flagged places would hide the rest,
-#   so the index types need one deliberate change. Switch this back on with it.
 # bugprone-signed-bitwise
 #   The kernel masks the signed wave counter with WARP_SIZE - 1. The operands
 #   are never negative, and making them unsigned would change kernel code.

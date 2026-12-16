@@ -2,7 +2,8 @@ name: C++ and shell checks
 
 # Compiles the HIP code with warnings as errors for several build shapes, runs
 # clang-tidy on each of them, and checks the formatting of the C++ and shell sources.
-# Compiling does not need a GPU. Nothing is run here: the tests need an AMD GPU.
+# Compiling does not need a GPU. The kernel is never run here (that needs an AMD GPU);
+# the only code that runs is the host unit tests, which cover the logic without HIP.
 
 on: [push, pull_request]
 
@@ -77,6 +78,28 @@ jobs:
 
       - name: clang-tidy without reference deletions
         run: make -C src tidy NO_REF_DEL=1
+
+  host-unit-tests:
+    name: host unit tests (no GPU, no ROCm)
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install uv (runs the pinned clang-tidy)
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Show the compiler version
+        run: clang++ --version
+
+      # Built with the warnings of the GPU build as errors, and with sanitizers.
+      - name: Build and run the host unit tests
+        run: make -C src host-test
+
+      - name: clang-tidy on the unit tests and the HIP-free headers
+        run: make -C src host-tidy
 
   formatting:
     name: clang-format, shellcheck and shfmt

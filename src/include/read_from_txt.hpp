@@ -1,6 +1,12 @@
 #ifndef READ_FROM_TXT_HPP
 #define READ_FROM_TXT_HPP
 
+// Readers for the text input files. This header needs neither HIP nor the data_dims.hpp
+// macros (the expected sizes are arguments), so the readers can be unit tested on any machine.
+// Every problem with a file is reported by throwing std::runtime_error.
+
+#include <cstdint>
+
 #include "common.hpp"
 #include "datatypes.hpp"
 #include <iostream>
@@ -10,7 +16,9 @@
 #include <sstream>
 #include <stdexcept>
 
-inline void readRefFromTxt(const std::string &data_file, value_t *ref)
+// Reads the reference: the first line of the file, reference_length space separated values.
+// ref must have room for reference_length values.
+inline void readRefFromTxt(const std::string &data_file, value_t *ref, size_t reference_length)
 {
   std::ifstream refFile(data_file);
   if (!refFile)
@@ -30,19 +38,22 @@ inline void readRefFromTxt(const std::string &data_file, value_t *ref)
   size_t index = 0;
   while (line_stream >> value)
   {
-    if (index >= REF_LEN)
+    if (index >= reference_length)
     {
-      throw std::runtime_error("Error: Reference line contains more numbers than the expected REF_LEN=" + std::to_string(REF_LEN));
+      throw std::runtime_error("Error: Reference line contains more numbers than the expected REF_LEN=" + std::to_string(reference_length));
     }
     ref[index++] = value;
   }
-  if (index != REF_LEN)
+  if (index != reference_length)
   {
-    throw std::runtime_error("Error: Reference line contains fewer numbers than the expected REF_LEN=" + std::to_string(REF_LEN));
+    throw std::runtime_error("Error: Reference line contains fewer numbers than the expected REF_LEN=" + std::to_string(reference_length));
   }
 }
 
-inline void readQueriesFromTxt(const std::string &data_file, value_t *queries)
+// Reads the queries: one query per line, query_length space separated values each,
+// number_of_reads lines (empty lines are skipped). Query q is stored at
+// queries[q * query_length]; queries must have room for number_of_reads * query_length values.
+inline void readQueriesFromTxt(const std::string &data_file, value_t *queries, size_t number_of_reads, size_t query_length)
 {
   std::ifstream queriesFile(data_file);
   if (!queriesFile)
@@ -59,91 +70,34 @@ inline void readQueriesFromTxt(const std::string &data_file, value_t *queries)
     {
       continue;
     }
+    // One line more than expected: stop before storing it, it would be written past the end of queries
+    if (query_num >= number_of_reads)
+    {
+      throw std::runtime_error("Error: File '" + data_file + "' has more query lines than the expected NUM_READS=" + std::to_string(number_of_reads));
+    }
     // Read each line of space separated values
     std::stringstream line_stream(line);
     float value;
     size_t index = 0;
     while (line_stream >> value)
     {
-      if (index >= QUERY_LEN)
+      if (index >= query_length)
       {
-        throw std::runtime_error("Error: Query line has more numbers than the expected QUERY_LEN=" + std::to_string(QUERY_LEN));
+        throw std::runtime_error("Error: Query line has more numbers than the expected QUERY_LEN=" + std::to_string(query_length));
       }
-      queries[query_num * QUERY_LEN + index++] = value;
+      queries[query_num * query_length + index++] = value;
     }
-    if (index != QUERY_LEN)
+    if (index != query_length)
     {
-      throw std::runtime_error("Error: Query line has fewer numbers than the expected QUERY_LEN=" + std::to_string(QUERY_LEN));
+      throw std::runtime_error("Error: Query line has fewer numbers than the expected QUERY_LEN=" + std::to_string(query_length));
     }
     query_num++;
   }
 
-  // Validate the number of query lines
-  if (query_num != NUM_READS)
+  // Validate the number of query lines (more than expected was caught above, so this means fewer)
+  if (query_num != number_of_reads)
   {
-    throw std::runtime_error("Error: Number of query lines found in file does not match the expected NUM_READS=" + std::to_string(NUM_READS));
-  }
-}
-
-inline void readDataFromTxt(std::ifstream &inFile, value_t *ref, value_t *queries)
-{
-  std::string line;
-
-  // The first line is the reference
-  if (!std::getline(inFile, line))
-  {
-    throw std::runtime_error("Error: Missing reference line");
-  }
-  {
-    std::stringstream line_stream(line);
-    float value;
-    size_t index = 0;
-    while (line_stream >> value)
-    {
-      if (index >= REF_LEN)
-      {
-        throw std::runtime_error("Error: Reference line has more numbers than REF_LEN=" + std::to_string(REF_LEN));
-      }
-      ref[index++] = FLOAT2HALF(value);
-    }
-    if (index != REF_LEN)
-    {
-      throw std::runtime_error("Error: Reference line has fewer numbers than REF_LEN=" + std::to_string(REF_LEN));
-    }
-  }
-
-  // The subsequent lines are the queries
-  size_t query_row = 0;
-  while (std::getline(inFile, line))
-  {
-    // Skip empty lines (e.g., trailing whitespace)
-    if (line.empty())
-    {
-      continue;
-    }
-
-    std::stringstream line_stream(line);
-    float value;
-    size_t index = 0;
-    while (line_stream >> value)
-    {
-      if (index >= QUERY_LEN)
-      {
-        throw std::runtime_error("Error: Query line has more numbers than QUERY_LEN=" + std::to_string(QUERY_LEN));
-      }
-      queries[query_row * QUERY_LEN + index++] = FLOAT2HALF(value);
-    }
-    if (index != QUERY_LEN)
-    {
-      throw std::runtime_error("Error: Query line has fewer numbers than QUERY_LEN=" + std::to_string(QUERY_LEN));
-    }
-    query_row++;
-  }
-
-  // Validate the number of query lines
-  if (query_row != NUM_READS)
-  {
-    throw std::runtime_error("Error: Number of query lines does not match NUM_READS=" + std::to_string(NUM_READS));
+    throw std::runtime_error("Error: Number of query lines found in file does not match the expected NUM_READS=" + std::to_string(number_of_reads));
   }
 }
 

@@ -4,10 +4,11 @@
 import numpy as np
 import numpy.typing as npt
 
-# TODO(test-harness-repair): `norm_cutoff` is declared here only because
-# protein_lookup_test passes it. The aminoscribe main branch no longer accepts
-# that argument, so the call needs to be checked against the version the lab
-# actually installs.
+# Open question: `norm_cutoff` is declared here only because
+# protein_lookup_test passes it. The aminoscribe main branch reportedly no
+# longer accepts that argument, and this stub was not checked against any
+# installed version. If the installed version rejects the call, the test is
+# reported as skipped with the package's own error message.
 def generate_squiggle(
     *,
     protein_id: str,

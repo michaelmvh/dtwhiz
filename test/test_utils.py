@@ -5,6 +5,7 @@ import dataclasses
 import enum
 import functools
 import multiprocessing as mp
+import pickle
 import re
 import shutil
 import struct
@@ -13,10 +14,12 @@ import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 from dtw import dtw
+from scipy.stats import spearmanr
 
 import score_comparison
 from score_comparison import ComparisonMode
@@ -363,6 +366,22 @@ def write_data(
     return ref_data_file, query_data_file
 
 
+def load_protein_templates(bucket_file: Path) -> list[list[float]]:
+    """Load the template signals of one bucket, or skip the test if the file is not there."""
+    if not bucket_file.is_file():
+        message = (
+            f"the template data file {bucket_file} does not exist. "
+            "The protein lookup data is not part of the repository"
+        )
+        raise PrerequisiteMissingError(message)
+    with bucket_file.open("rb") as open_bucket_file:
+        # The pickle is the lab's own data file, not untrusted input. Its
+        # second item is a list of records, and the third item of each
+        # record is a template signal. The rest of the layout is not used.
+        pickled_records: list[Any] = pickle.load(open_bucket_file)[1]  # noqa: S301
+    return [list(record[2]) for record in pickled_records]
+
+
 # The name matches the DTWax binary's own spelling.
 def launch_DTWax(  # noqa: N802
     ref_data_file: Path,
@@ -579,6 +598,24 @@ def compare_scores(
             print(f"Query {query_number}: DTWax {dtwax_score!r}, Python {python_score!r}")
 
     return len(mismatches) == 0
+
+
+def rankings_agree(
+    dtwax_scores: Sequence[float], python_scores: Sequence[float], minimum_correlation: float
+) -> bool:
+    """Report whether DTWax ranks the queries as dtw-python does.
+
+    The measure is the Spearman rank correlation, which is 1 for identical
+    rankings. Special case: it is undefined (NaN) when either side gives every
+    query the same score, and that counts as disagreement.
+    """
+    correlation = float(spearmanr(python_scores, dtwax_scores).statistic)
+    agree = correlation >= minimum_correlation
+    print(
+        f"Spearman rank correlation: {correlation:.6f} "
+        f"({'at least' if agree else 'NOT at least'} the required {minimum_correlation})"
+    )
+    return agree
 
 
 def compare_matrix(

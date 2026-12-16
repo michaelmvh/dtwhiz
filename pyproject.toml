@@ -59,11 +59,6 @@ ignore = [
     # test/ is a directory of scripts run as `python run_tests.py`, not a
     # package, so it has no __init__.py.
     "INP001",
-    # FIX002 flags every TODO and TD003 demands an issue link for each. The
-    # TODO(test-harness-repair) comments mark work owned by a later pull
-    # request that has no issue yet. TD002 (name the owner) stays enforced.
-    "FIX002",
-    "TD003",
     # This repository does not put a copyright header in each file; the
     # licenses live in the LICENSE_* files at the top level.
     "CPY001",

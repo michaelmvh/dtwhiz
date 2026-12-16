@@ -6,20 +6,14 @@ outside the repository, and together cover scores for a grid of shapes, both
 query file formats and exact results on 0/1 signals.
 """
 
-import functools
-import multiprocessing as mp
-import pickle
 import re
-import time
 from pathlib import Path
-from typing import Any
 
 import matplotlib.colors as mcolors
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
-from scipy.stats import spearmanr
 
 import test_utils
 from score_comparison import ComparisonMode
@@ -27,6 +21,15 @@ from test_registry import HarnessTestRegistry
 from test_utils import RunConfiguration
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+
+# Where protein_lookup_test looks for its template data, which is not in the repository.
+PROTEIN_LOOKUP_DATA_DIR = SCRIPT_DIR / "protein_lookup_test_data"
+# The lowest Spearman rank correlation between DTWax's and dtw-python's ranking
+# of the templates that protein_lookup_test accepts. Scores that agree within
+# the rounding bound can only reorder templates that are nearly tied, and one
+# swap of two neighbours among 20 templates already gives 0.9985. 0.99 allows
+# a few such swaps, and no more: a ranking that differs beyond that is wrong.
+MINIMUM_PROTEIN_RANK_CORRELATION = 0.99
 
 # Colours of the plots that show where DTWax's cost matrix differs from dtw-python's.
 CORRECT_VALUE_COLOUR = "#5ab4ac"
@@ -145,25 +148,34 @@ def thorough_sweep() -> bool:
     return _sweep(ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=True)
 
 
-@harness_test(in_default_set=False)
-def protein_lookup_test() -> bool:
-    """Rank protein templates against one simulated squiggle with DTWax and with dtw-python."""
-    # TODO(test-harness-repair): aminoscribe is a lab package that is not on
-    # PyPI, so it cannot be a declared dependency and is imported only here.
-    from aminoscribe.aminoscribe import generate_squiggle  # noqa: PLC0415
+def _simulate_padded_squiggle(protein_id: str, segment_size: int) -> npt.NDArray[np.float64]:
+    """Simulate one protein's squiggle and pad it to a reference length DTWax accepts.
 
-    def generate_reference(protein_id: str) -> npt.NDArray[np.float64]:
-        nterm = "SDDGDGGSSDSSGSGSSESGSESSGSGSSDSSGG"
-        # the cterm sequence has been designed to aid with normalization
-        cterm = (
-            "YYYYYSTSSDGDEEDGDDSTS"
-            "YYYYYSTSSDGEDDEGDDSTS"
-            "YYYYYSTSSDGEDEDGDDSTS"
-            "YYYYYSTSSDGDEDEGDDSTS"
-            "YYYYYSTSSDGDEEDGDDSTS"
-            "YYYYYSTSSDGDEEDGDDSTS"
+    Skips the test if the lab package aminoscribe is not installed, or is a
+    version that does not accept the arguments passed here.
+    """
+    try:
+        # aminoscribe is a lab package that is not on PyPI, so it cannot be a
+        # declared dependency and is imported only when this test runs.
+        from aminoscribe.aminoscribe import generate_squiggle  # noqa: PLC0415
+    except ImportError as error:
+        message = (
+            "the lab package aminoscribe is not installed in this environment "
+            f"({error}). It is not on PyPI; install it by hand to run this test"
         )
-        # generate template once and then re-use
+        raise test_utils.PrerequisiteMissingError(message) from error
+
+    nterm = "SDDGDGGSSDSSGSGSSESGSESSGSGSSDSSGG"
+    # the cterm sequence has been designed to aid with normalization
+    cterm = (
+        "YYYYYSTSSDGDEEDGDDSTS"
+        "YYYYYSTSSDGEDDEGDDSTS"
+        "YYYYYSTSSDGEDEDGDDSTS"
+        "YYYYYSTSSDGDEDEGDDSTS"
+        "YYYYYSTSSDGDEEDGDDSTS"
+        "YYYYYSTSSDGDEEDGDDSTS"
+    )
+    try:
         squiggle = generate_squiggle(
             protein_id=protein_id,
             seed=42,
@@ -175,58 +187,72 @@ def protein_lookup_test() -> bool:
             downsample=True,
             downsample_factor=10,
         )
-
-        # Pad up to nearest multiple of pad_multiple
-        pad_multiple = 64 * 8
-        padded_length = ((len(squiggle) + pad_multiple - 1) // pad_multiple) * pad_multiple
-
-        return np.pad(squiggle, (0, padded_length - len(squiggle)), constant_values=5)
-
-    squiggle = generate_reference("E2RYF6")
-    for bucket in range(1):
-        # Load the templates
-        # TODO(test-harness-repair): the protein_lookup_test_data folder is not in the repository.
-        file_path = SCRIPT_DIR / "protein_lookup_test_data" / f"bucket_{bucket}.pickle"
-        with file_path.open("rb") as bucket_file:
-            # The pickle is the lab's own data file, not untrusted input. Its
-            # second item is a list of records, and the third item of each
-            # record is a template signal. The rest of the layout is not used.
-            pickled_records: list[Any] = pickle.load(bucket_file)[1]  # noqa: S301
-        templates: list[list[float]] = [list(record[2]) for record in pickled_records]
-        print(f"Loaded {len(templates)} templates of length {len(templates[0])}")
-
-        # Run a dtwax based lookup test
-        ref_data_file = test_utils.scratch_directory() / "reference.data"
-        squiggle_path = test_utils.write_reference_data(squiggle, ref_data_file)
-        templates_path = SCRIPT_DIR / "protein_lookup_test_data" / f"queries_binary_{bucket}.txt"
-        dtwax_scores, stdout = test_utils.launch_DTWax(
-            squiggle_path,
-            templates_path,
-            test_utils.DataShape(
-                ref_len=len(squiggle),
-                query_len=len(templates[0]),
-                num_queries=len(templates),
-                segment_size=8,
-                query_batch_size=len(templates[0]),
-            ),
-            query_format=test_utils.QueryFormat.BINARY,
+    except TypeError as error:
+        # Special case: the installed aminoscribe has a different signature
+        # from the one this test was written against (see the note on
+        # `norm_cutoff` in typings/aminoscribe/aminoscribe.pyi). The version
+        # this test needs is then what is missing.
+        message = (
+            "the installed aminoscribe does not accept the arguments this test passes to "
+            f"generate_squiggle ({error})"
         )
+        raise test_utils.PrerequisiteMissingError(message) from error
 
-        print(stdout)
-        # Run a python based protein lookup test
-        partial_func = functools.partial(test_utils.python_dtw_score, squiggle)
-        start_time = time.perf_counter()
-        with mp.Pool(processes=min(len(templates), mp.cpu_count())) as pool:
-            python_scores = pool.map(partial_func, templates)
-        print(f"Parallel dtw-python ran in {(time.perf_counter() - start_time) * 1000:.2f} ms")
+    # Pad up to the nearest multiple of one warp of segments.
+    pad_multiple = test_utils.WARP_SIZE * segment_size
+    padded_length = ((len(squiggle) + pad_multiple - 1) // pad_multiple) * pad_multiple
+    return np.pad(squiggle, (0, padded_length - len(squiggle)), constant_values=5)
 
-        # Test the rankings
-        correlation, _ = spearmanr(python_scores, dtwax_scores)
-        print(f"Spearman correlation: {correlation:.2f}")
 
-    # TODO(test-harness-repair): nothing is asserted about the correlation yet,
-    # so this only reports that the lookup ran to the end without an error.
-    return True
+@harness_test(in_default_set=False)
+def protein_lookup_test() -> bool:
+    """Rank protein templates against one simulated squiggle with DTWax and with dtw-python.
+
+    Skipped unless the lab package aminoscribe is installed and the template
+    data is in test/protein_lookup_test_data. It passes if both of these hold:
+
+    - Every DTWax score is within the float32 rounding bound of dtw-python's,
+      the same demand as in every other test.
+    - The two rankings of the templates have a Spearman correlation of at
+      least MINIMUM_PROTEIN_RANK_CORRELATION. The ranking is what a lookup
+      uses. Scores within the rounding bound can still swap two templates
+      whose scores are nearly tied, which is why the demand is not 1.
+    """
+    segment_size = 8
+    squiggle = _simulate_padded_squiggle("E2RYF6", segment_size)
+    templates = test_utils.load_protein_templates(PROTEIN_LOOKUP_DATA_DIR / "bucket_0.pickle")
+    print(f"Loaded {len(templates)} templates of length {len(templates[0])}")
+
+    query_format = test_utils.QueryFormat.BINARY
+    ref_data_file, queries_data_file = test_utils.write_data(squiggle, templates, query_format)
+    shape = test_utils.DataShape(
+        ref_len=len(squiggle),
+        query_len=len(templates[0]),
+        num_queries=len(templates),
+        segment_size=segment_size,
+        # One pass over the reference per query.
+        query_batch_size=len(templates[0]),
+    )
+    dtwax_scores, _stdout = test_utils.launch_DTWax(
+        ref_data_file, queries_data_file, shape, query_format=query_format
+    )
+    # dtw-python is given what the files hold, which is what DTWax read.
+    python_scores = test_utils.launch_python_dtw(
+        test_utils.read_reference_data(ref_data_file),
+        test_utils.read_query_data(queries_data_file, query_format, shape.query_len),
+    )
+
+    scores_match = test_utils.compare_scores(
+        dtwax_scores,
+        python_scores,
+        shape.query_len,
+        shape.ref_len,
+        ComparisonMode.WITHIN_FLOAT32_ROUNDING,
+    )
+    rankings_match = test_utils.rankings_agree(
+        dtwax_scores, python_scores, MINIMUM_PROTEIN_RANK_CORRELATION
+    )
+    return scores_match and rankings_match
 
 
 @harness_test(in_default_set=False)

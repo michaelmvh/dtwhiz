@@ -73,8 +73,8 @@ namespace
 {
   // Six saved registers, the return address, and one empty slot that keeps the
   // stack aligned the way a function expects on entry.
-  constexpr std::size_t saved_frame_bytes = 8 * 8;
-  constexpr std::size_t return_address_offset_in_saved_frame = 6 * 8;
+  constexpr std::size_t saved_frame_bytes = std::size_t{8} * 8;
+  constexpr std::size_t return_address_offset_in_saved_frame = std::size_t{6} * 8;
 } // namespace
 
 #elif defined(__aarch64__)

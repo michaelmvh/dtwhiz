@@ -63,10 +63,16 @@
 #include "common.hpp"
 #include "datatypes.hpp"
 #include "data_dims.hpp"
+#include "data_dimension_checks.hpp"
 #include "device_buffer_layout.hpp"
 
 namespace FullDTW
 {
+  // The kernel loads query values, and stores the last column of a tile, WARP_SIZE rows
+  // at a time, and has no code for a query batch that ends in a partial group.
+  // (main.cpp checks this and the other data dimensions with messages for the user.)
+  static_assert(queryBatchSizeIsWholeNumberOfWarps(QUERY_BATCH_SIZE, WARP_SIZE),
+                "QUERY_BATCH_SIZE must be a multiple of WARP_SIZE");
 
   // The accumulated cost of one cell of the DTW matrix:
   //   (reference_value - query_value)^2 + the cheapest of the cells it can be reached from.
@@ -343,24 +349,27 @@ namespace FullDTW
         new_query_val = __shfl_down(new_query_val, 1);
 
 #if REF_TILE_COUNT > 1
-        // Get the last column penalty from thread_id+1
+        // Save this tile's last column for the tile to the right. The last thread computes
+        // one row of that column per wave: row wave - WARP_SIZE on wave `wave`. Instead of
+        // that one thread storing one value every wave, the values travel down the warp,
+        // one thread per wave: every thread takes the value of the thread above it, and
+        // the last thread puts in the value it has just computed. After wave w, thread t
+        // therefore holds the last column's value of row w - (2 * WARP_SIZE - 1) + t.
         last_col_penalty_shuffled = __shfl_down(last_col_penalty_shuffled, 1);
-        // If this is the last thread in the warp, use penalty_here[SEGMENT_SIZE - 1] instead
         if (thread_id == WARP_SIZE_MINUS_ONE)
         {
           last_col_penalty_shuffled = penalty_here[SEGMENT_SIZE - 1];
         }
 
-        // If this wave is >= 2*warp-1, and is a multiple of WARP_SIZE_MINUS_ONE
+        // Every WARP_SIZE waves, starting with wave 2 * WARP_SIZE - 1, the warp so holds
+        // WARP_SIZE consecutive rows that are not stored yet (rows w - (2 * WARP_SIZE - 1)
+        // onwards) and stores them with one coalesced write. The last wave, NUM_WAVES =
+        // QUERY_BATCH_SIZE + WARP_SIZE - 1, is such a wave and stores the last WARP_SIZE rows,
+        // because QUERY_BATCH_SIZE is a multiple of WARP_SIZE (static_assert above).
         if ((wave >= TWICE_WARP_SIZE_MINUS_ONE) && ((wave & WARP_SIZE_MINUS_ONE) == WARP_SIZE_MINUS_ONE))
         {
           penalty_last_col[(wave - TWICE_WARP_SIZE_MINUS_ONE) + thread_id] = last_col_penalty_shuffled;
         }
-        else if ((wave >= NUM_WAVES_BY_WARP_SIZE) && (thread_id == WARP_SIZE_MINUS_ONE))
-        {
-          penalty_last_col[wave - WARP_SIZE] = penalty_here[SEGMENT_SIZE - 1];
-        }
-
 #endif
       }
 
@@ -452,22 +461,20 @@ namespace FullDTW
             query_val = new_query_val;
           }
 
-          // MQ: I'm not sure what's happening here
+          // Save this tile's last column for the tile to the right: the values travel down
+          // the warp and are stored WARP_SIZE rows at a time (explained at the same place
+          // in the first tile's loop above).
+          // Special case: this tile also still reads penalty_last_col, which holds the last
+          // column of the tile to its left. The two do not collide: thread 0 reads row
+          // `wave` below, and the rows stored here end at row wave - WARP_SIZE.
           last_col_penalty_shuffled = __shfl_down(last_col_penalty_shuffled, 1);
           if (thread_id == WARP_SIZE_MINUS_ONE)
           {
             last_col_penalty_shuffled = penalty_here[SEGMENT_SIZE - 1];
           }
-          // If this wave is >= 2*warp-1, and is a multiple of WARP_SIZE_MINUS_ONE
           if ((wave >= TWICE_WARP_SIZE_MINUS_ONE) && ((wave & WARP_SIZE_MINUS_ONE) == WARP_SIZE_MINUS_ONE))
           {
             penalty_last_col[(wave - TWICE_WARP_SIZE_MINUS_ONE) + thread_id] = last_col_penalty_shuffled;
-          }
-          else if ((wave >= NUM_WAVES_BY_WARP_SIZE) && (thread_id == WARP_SIZE_MINUS_ONE))
-          {
-            // MQ: Changed from (wave - TWICE_WARP_SIZE_MINUS_ONE) to (wave - WARP_SIZE), differing from
-            // the main branch, idk if still correct, but was getting out of bounds errors
-            penalty_last_col[(wave - WARP_SIZE)] = penalty_here[SEGMENT_SIZE - 1];
           }
 
           new_query_val = __shfl_down(new_query_val, 1);

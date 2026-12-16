@@ -251,17 +251,9 @@ namespace FullDTW
 #pragma unroll
     for (int query_batch = 0; query_batch < QUERY_BATCH_COUNT; query_batch++)
     {
-      // ~~~~ Initialization ~~~~
-      val_t penalty_left = INFINITY;
-      val_t penalty_diag = INFINITY;
-      for (int i = 0; i < SEGMENT_SIZE; i++)
-      {
-        penalty_here[i] = INFINITY;
-      }
-      val_t query_val = INFINITY;
-      val_t new_query_val =
-          query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + thread_id];
+      // ~~~~ The first reference tile ~~~~
 
+      // This tile's reference values
 #pragma unroll
       for (int i = 0; i < SEGMENT_SIZE; i++)
       {
@@ -270,10 +262,18 @@ namespace FullDTW
         ref_segment[i] = ref[thread_id + i * WARP_SIZE];
       }
 
-// ~~~~ Special case initialization ~~~~
-#if QUERY_BATCH_COUNT > 1
-      if (query_batch > 0)
+      // The row above this rectangle, and with it the diagonal of each thread's first cell
+      val_t penalty_diag = INFINITY;
+      if (query_batch == 0)
       {
+        for (int i = 0; i < SEGMENT_SIZE; i++)
+        {
+          penalty_here[i] = INFINITY;
+        }
+      }
+      else
+      {
+#if QUERY_BATCH_COUNT > 1
 #pragma unroll
         for (int i = 0; i < SEGMENT_SIZE; i++)
         {
@@ -289,13 +289,10 @@ namespace FullDTW
         // thread 0 the last thread's value; every other thread keeps its own, unused.
         corner_diagonal_for_next_tile = __shfl_down(penalty_here[SEGMENT_SIZE - 1], WARP_SIZE_MINUS_ONE);
 #endif
-      }
 #endif
-
+      }
       if (thread_id == 0)
       {
-        // thread 0 will be using new_query_val right away (other threads will join in later waves)
-        query_val = new_query_val;
         if (query_batch == 0)
         {
           // For the very first cell in the matrix, there is no penalty coming from the diagonal
@@ -307,8 +304,21 @@ namespace FullDTW
         }
       }
 
-      // Fill in the matrix in wavefront parallel manner
+      // The first WARP_SIZE query values of the batch, one per thread
+      val_t query_val = INFINITY;
+      val_t new_query_val =
+          query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + thread_id];
+      if (thread_id == 0)
+      {
+        // thread 0 will be using new_query_val right away (other threads will join in later waves)
+        query_val = new_query_val;
+      }
       new_query_val = __shfl_down(new_query_val, 1);
+
+      // The cell to the left of each thread's first cell
+      val_t penalty_left = INFINITY;
+
+      // Fill in the matrix in wavefront parallel manner
       for (int wave = 1; wave <= NUM_WAVES; wave++)
       {
         // If thead_id is between (wave-QUERY_BATCH_SIZE) and (wave-1), it participates in this wave
@@ -326,8 +336,6 @@ namespace FullDTW
         }
 
         // ~~~~ Update variables for next wave ~~~~
-        query_val = __shfl_up(query_val, 1);
-        penalty_left = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
 
         // Every WARP_SIZE waves thread 0 has used up the WARP_SIZE query values that were
         // loaded into new_query_val (one per thread), so the next WARP_SIZE values of this
@@ -343,12 +351,21 @@ namespace FullDTW
           new_query_val = query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + wave + thread_id];
         }
 
+        // Pass next query_value to each thread
+        query_val = __shfl_up(query_val, 1);
         if (thread_id == 0)
         {
           query_val = new_query_val;
-          penalty_left = INFINITY;
         }
         new_query_val = __shfl_down(new_query_val, 1);
+
+        // Transfer border cell info
+        penalty_left = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
+        if (thread_id == 0)
+        {
+          // There is no column to the left of the first tile
+          penalty_left = INFINITY;
+        }
 
 #if REF_TILE_COUNT > 1
         // Save this tile's last column for the tile to the right. The last thread computes
@@ -375,7 +392,7 @@ namespace FullDTW
 #endif
       }
 
-// write last row to shared memory
+      // Save this rectangle's last row for the query batch below
 #if QUERY_BATCH_COUNT > 1
       for (int i = 0; i < SEGMENT_SIZE; i++)
       {

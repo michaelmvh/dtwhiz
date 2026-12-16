@@ -1,6 +1,8 @@
 # Ignore executables
 src/main
 src/main_debug
+src/host_tests/host_unit_tests
+src/host_tests/host_unit_tests.dSYM/
 
 # Ignore temp files
 *.temp

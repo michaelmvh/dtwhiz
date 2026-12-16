@@ -40,6 +40,7 @@ All rights reserved.
 #include "include/data_dims.hpp"
 #include "include/DTW.hpp"
 #include "include/hpc_helpers.hpp"
+#include "include/reference_rearrangement.hpp"
 #include "include/read_from_txt.hpp"
 #include "include/read_from_binary.hpp"
 
@@ -181,17 +182,7 @@ int main(int argc, char **argv)
   // Rearrange the reference values for memory coalescing on the device
   // (optimization). Each WARP_SIZE length chunk of host_ref is populated
   // with values collected by taking strides of length SEGMENT_SIZE.
-  idxt coalesced_index = 0;
-  for (idxt ref_batch = 0; ref_batch < REF_BATCH; ref_batch++)
-  {
-    for (idxt i = 0; i < SEGMENT_SIZE; i++)
-    {
-      for (idxt j = 0; j < WARP_SIZE; j++)
-      {
-        host_ref[coalesced_index++] = temp_host_ref[(ref_batch * REF_TILE_SIZE) + (j * SEGMENT_SIZE) + i];
-      }
-    }
-  }
+  rearrangeReferenceForCoalescedReads(temp_host_ref, host_ref, REF_LEN, SEGMENT_SIZE, WARP_SIZE);
 #ifdef HIP_DEBUG
   std::cout << "host_ref after memory coalescing:" << std::endl;
   for (index_t i = 0; i < REF_LEN; i++)

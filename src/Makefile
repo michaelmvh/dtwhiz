@@ -39,10 +39,19 @@ MAIN_FILE = main.cpp
 # This also picks up data_dims.hpp, which build/build_DTWax_v2.sh generates.
 INCLUDED_FILES = $(wildcard include/*.hpp include/*.cpp)
 
+# Unit tests for the host-side logic that needs no GPU (the headers under include/ that
+# do not use HIP). They are built with an ordinary clang, without ROCm, with the same
+# warnings as the GPU build, and with the address and undefined behaviour sanitizers
+# so that a read or write outside a buffer fails the test.
+HOST_CXX ?= clang++
+HOST_TEST_FILE = host_tests/host_unit_tests.cpp
+HOST_TEST_COMPILER_FLAGS = -std=$(CXX_STANDARD) $(WARNING_FLAGS) -g
+HOST_TEST_SANITIZER_FLAGS = -fsanitize=address,undefined -fno-sanitize-recover=all
+
 # The formatter version is pinned so that everyone, and CI, gets identical output.
 # uvx (from uv) downloads and runs exactly that version.
 CLANG_FORMAT ?= uvx clang-format@23.1.8
-FORMATTED_FILES = $(MAIN_FILE) include/*.hpp include/*.cpp
+FORMATTED_FILES = $(MAIN_FILE) include/*.hpp include/*.cpp $(HOST_TEST_FILE)
 
 # clang-tidy has to parse the HIP code exactly as hipcc does, so it is given hipcc's own
 # built-in headers (its "resource directory") and the ROCm install. Its major version
@@ -52,7 +61,7 @@ ROCM_PATH ?= /opt/rocm
 TIDY_COMPILER_FLAGS = -x hip --rocm-path=$(ROCM_PATH) -resource-dir $(shell $(HIPCC) -print-resource-dir) \
 	--offload-arch=$(OFFLOAD_ARCH) $(CXXFLAGS)
 
-.PHONY: all debug format format-check tidy clean
+.PHONY: all debug host-test host-tidy format format-check tidy clean
 
 all: main
 
@@ -63,6 +72,19 @@ main: $(MAIN_FILE) $(INCLUDED_FILES)
 
 main_debug: $(MAIN_FILE) $(INCLUDED_FILES)
 	$(HIPCC) $(HIPCFLAGS) -DHIP_DEBUG -g -O0 $(CXXFLAGS) $(MAIN_FILE) -o main_debug
+
+host_tests/host_unit_tests: $(HOST_TEST_FILE) $(wildcard include/*.hpp)
+	$(HOST_CXX) $(HOST_TEST_COMPILER_FLAGS) $(HOST_TEST_SANITIZER_FLAGS) $(HOST_TEST_FILE) -o $@
+
+# Build and run the host unit tests. Needs no GPU, no hipcc and no data_dims.hpp.
+host-test: host_tests/host_unit_tests
+	./host_tests/host_unit_tests
+
+# Static analysis of the unit tests and, through them, of the HIP-free headers they
+# include. On macOS the pinned clang-tidy has to be told where the SDK is:
+#   SDKROOT=$$(xcrun --show-sdk-path) make host-tidy
+host-tidy:
+	$(CLANG_TIDY) --quiet $(HOST_TEST_FILE) -- $(HOST_TEST_COMPILER_FLAGS)
 
 # Rewrite the sources in place to match ../.clang-format.
 format:
@@ -79,4 +101,4 @@ tidy:
 	$(CLANG_TIDY) --quiet $(MAIN_FILE) -- $(TIDY_COMPILER_FLAGS) -DHIP_DEBUG
 
 clean:
-	rm -rf main main_debug
+	rm -rf main main_debug host_tests/host_unit_tests host_tests/host_unit_tests.dSYM

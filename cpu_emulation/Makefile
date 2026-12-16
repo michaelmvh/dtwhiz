@@ -3,6 +3,7 @@
 #
 #   make -j8 check              build everything, run everything, compare with expected_failures.txt
 #   make -j8 check SANITIZE=1   the same, built with AddressSanitizer and UndefinedBehaviorSanitizer
+#   make -j8 check SANITIZE=1 SHAPE_SET=reduced   fewer shapes, as the sanitizer jobs in CI do
 #   make clean
 #
 # See README.md for what is being emulated and how to read the results.
@@ -66,6 +67,25 @@ large_query_batch_shapes := 1:128:1:1:2 2:128:2:2:2 3:128:3:2:2 1:576:1:1:2 4:57
 other_shapes := 8:320:5:1:2 32:576:2:1:1
 
 all_shapes := $(sweep_shapes) $(large_query_batch_shapes) $(other_shapes)
+
+# A smaller set for the sanitizer builds in CI, which run about six times slower:
+# the sweep without SEGMENT_SIZE 4 and 8, and two shapes with QUERY_BATCH_SIZE 128.
+# It still has 1, odd and even SEGMENT_SIZE and every tile and batch count.
+reduced_shapes := $(foreach tiles,1 2 5,$(foreach batches,1 2 5,$(foreach segment,1 2 3,$(segment):64:$(tiles):$(batches):3))) \
+                  2:128:2:2:2 3:128:3:2:2
+
+# SHAPE_SET=all (the default) or SHAPE_SET=reduced.
+SHAPE_SET ?= all
+ifeq ($(SHAPE_SET),all)
+shapes_to_run := $(all_shapes)
+results_checker_options :=
+else ifeq ($(SHAPE_SET),reduced)
+shapes_to_run := $(reduced_shapes)
+# Expected failures of shapes that were left out are then not an error.
+results_checker_options := --only-some-tests-ran
+else
+$(error SHAPE_SET must be "all" or "reduced", not "$(SHAPE_SET)")
+endif
 
 # Build variants of the kernel: name, then the macros a real build would define.
 variant_flags_default :=
@@ -158,7 +178,7 @@ shape_name = tiles$(call shape_field,3,$(1))_batches$(call shape_field,4,$(1))_s
 reference_length = $(shell expr $(call shape_field,3,$(1)) '*' 64 '*' $(call shape_field,1,$(1)))
 query_length = $(shell expr $(call shape_field,4,$(1)) '*' $(call shape_field,2,$(1)))
 
-$(foreach shape,$(all_shapes),$(eval $(call rules_for_one_shape,$(call shape_field,1,$(shape)),$(call shape_field,2,$(shape)),$(call shape_field,3,$(shape)),$(call shape_field,4,$(shape)),$(call shape_field,5,$(shape)),$(call shape_name,$(shape)),$(call reference_length,$(shape)),$(call query_length,$(shape)))))
+$(foreach shape,$(shapes_to_run),$(eval $(call rules_for_one_shape,$(call shape_field,1,$(shape)),$(call shape_field,2,$(shape)),$(call shape_field,3,$(shape)),$(call shape_field,4,$(shape)),$(call shape_field,5,$(shape)),$(call shape_name,$(shape)),$(call reference_length,$(shape)),$(call query_length,$(shape)))))
 
 # ---------------------------------------------------------------------------
 # Running everything.
@@ -166,11 +186,14 @@ $(foreach shape,$(all_shapes),$(eval $(call rules_for_one_shape,$(call shape_fie
 
 build: $(emulator_self_test) $(results_checker) $(all_result_files:results.tsv=test_kernel)
 
-$(build_directory)/all_results.tsv: $(all_result_files)
+# The results of every test program that was run, in one file (one per shape set).
+combined_results := $(build_directory)/results_of_$(SHAPE_SET)_shapes.tsv
+
+$(combined_results): $(all_result_files)
 	cat $^ > $@
 
-check: $(build_directory)/emulator_self_test.passed $(build_directory)/all_results.tsv $(results_checker) expected_failures.txt
-	$(results_checker) expected_failures.txt $(build_directory)/all_results.tsv
+check: $(build_directory)/emulator_self_test.passed $(combined_results) $(results_checker) expected_failures.txt
+	$(results_checker) $(results_checker_options) expected_failures.txt $(combined_results)
 
 clean:
 	rm -rf build

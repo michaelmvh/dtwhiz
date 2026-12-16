@@ -33,4 +33,7 @@ jobs:
 
       - name: Build and run all CPU emulation tests
         working-directory: cpu_emulation
-        run: make -j"$(nproc)" check CXX=${{ matrix.compiler }} SANITIZE=${{ matrix.sanitize }}
+        # The sanitizer builds run about six times slower, so they test a reduced set of shapes.
+        run: >
+          make -j"$(nproc)" check CXX=${{ matrix.compiler }} SANITIZE=${{ matrix.sanitize }}
+          SHAPE_SET=${{ matrix.sanitize == 1 && 'reduced' || 'all' }}

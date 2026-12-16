@@ -18,6 +18,7 @@ exits non-zero if anything disagrees. About one minute on a 10-core laptop.
 
 ```sh
 make -C cpu_emulation -j8 check SANITIZE=1   # same, with AddressSanitizer + UBSan (about five minutes)
+make -C cpu_emulation -j8 check SANITIZE=1 SHAPE_SET=reduced   # fewer shapes; what the sanitizer jobs in CI run
 make -C cpu_emulation -j8 check RANDOM_SCHEDULE_SEED=7   # another random thread order
 make -C cpu_emulation clean
 ```

@@ -7,9 +7,10 @@
 //   * a listed issue that did not occur also fails the run, so that whoever
 //     fixes the kernel has to remove the entry;
 //   * a list entry that matches no test at all fails the run (a typo, or a
-//     shape that no longer exists).
+//     shape that no longer exists). Only this last check is dropped by
+//     --only-some-tests-ran, for runs that deliberately leave shapes out.
 //
-// Usage: check_results_against_expected_failures <expected failures file> <results file>
+// Usage: check_results_against_expected_failures [--only-some-tests-ran] <expected failures file> <results file>
 #include <fnmatch.h>
 
 #include <cstdio>
@@ -83,12 +84,14 @@ bool read_expected_failures(const std::string &file_name, std::vector<ExpectedFa
 
 int main(int argument_count, char **arguments)
 {
-  if (argument_count != 3)
+  const bool only_some_tests_ran = argument_count == 4 && std::string(arguments[1]) == "--only-some-tests-ran";
+  if (argument_count != 3 && !only_some_tests_ran)
   {
-    std::cerr << "Usage: " << arguments[0] << " <expected failures file> <results file>\n";
+    std::cerr << "Usage: " << arguments[0] << " [--only-some-tests-ran] <expected failures file> <results file>\n";
     return 2;
   }
-  const std::string expected_failures_file_name = arguments[1];
+  const std::string expected_failures_file_name = arguments[argument_count - 2];
+  const std::string results_file_name = arguments[argument_count - 1];
   std::vector<ExpectedFailure> expected_failures;
   if (!read_expected_failures(expected_failures_file_name, expected_failures))
   {
@@ -98,10 +101,10 @@ int main(int argument_count, char **arguments)
   std::set<std::string> test_ids;
   std::map<std::pair<std::string, std::string>, std::string> observed_issues; // (test id, issue id) -> description
   std::map<std::string, std::pair<int, std::string>> notes;                   // note id -> (test count, an example)
-  std::ifstream results_file(arguments[2]);
+  std::ifstream results_file(results_file_name);
   if (!results_file)
   {
-    std::cerr << "Error: cannot read " << arguments[2] << "\n";
+    std::cerr << "Error: cannot read " << results_file_name << "\n";
     return 2;
   }
   std::string line;
@@ -180,7 +183,7 @@ int main(int argument_count, char **arguments)
   }
   for (const ExpectedFailure &expected_failure : expected_failures)
   {
-    if (expected_failure.matching_test_count == 0)
+    if (expected_failure.matching_test_count == 0 && !only_some_tests_ran)
     {
       problem_count += 1;
       std::cout << "EXPECTED FAILURE MATCHES NO TEST  " << expected_failure.test_id_pattern << "\n    listed at "

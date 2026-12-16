@@ -264,13 +264,13 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
           hipMemcpyHostToDevice, stream_var[stream_id]));
 
       // Launch the kernel
-      distances<value_t, idxt>(device_ref, device_query[stream_id],
-                               device_dist[stream_id], static_cast<idxt>(workload.read_count),
-                               stream_var[stream_id], device_last_row[stream_id]
+      distances<value_t>(device_ref, device_query[stream_id],
+                         device_dist[stream_id], static_cast<int>(workload.read_count),
+                         stream_var[stream_id], device_last_row[stream_id]
 // MQ Debugging
 #ifdef HIP_DEBUG
-                               ,
-                               d_debug_data[stream_id]
+                         ,
+                         d_debug_data[stream_id]
 #endif
       );
 
@@ -312,9 +312,9 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
             << "QUERY_LEN\t"
             << "REF_LEN\t"
             << "DTW-score\n";
-  for (index_t j = 0; j < NUM_READS; j++)
+  for (size_t read_index = 0; read_index < number_of_reads; read_index++)
   {
-    printf("%ld\t%d\t%d\t%.7f\n", j, QUERY_LEN, REF_LEN, static_cast<double>(host_dist[j]));
+    printf("%zu\t%d\t%d\t%.7f\n", read_index, QUERY_LEN, REF_LEN, static_cast<double>(host_dist[read_index]));
   }
   TIMERSTOP(print_results)
 

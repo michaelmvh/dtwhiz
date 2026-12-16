@@ -33,12 +33,12 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
 namespace FullDTW
 {
 
-  template <typename val_t, typename idx_t>
-
+  // Launches the kernel on `stream` for `num_entries` reads: one block per read, and
+  // each block is exactly one warp (WARP_SIZE threads).
+  template <typename val_t>
   __host__ void distances(val_t *ref, val_t *query, val_t *dists,
-                          idx_t num_entries, hipStream_t stream,
+                          int num_entries, hipStream_t stream,
                           val_t *device_last_row
-  // MQ Debugging
 #ifdef HIP_DEBUG
                           ,
                           float4 *d_debug_data
@@ -47,7 +47,7 @@ namespace FullDTW
   {
     // <<<grid_dim, block_dim, shared_mem, stream>>>
     // so, num_entries number of blocks per grid, and WARP_SIZE threads per block
-    DTW<idx_t, val_t><<<static_cast<uint32_t>(num_entries), WARP_SIZE, 0, stream>>>(
+    DTW<val_t><<<static_cast<uint32_t>(num_entries), WARP_SIZE, 0, stream>>>(
         ref, query, dists, num_entries, device_last_row
 #ifdef HIP_DEBUG
         ,

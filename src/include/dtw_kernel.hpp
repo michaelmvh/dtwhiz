@@ -36,17 +36,17 @@ namespace FullDTW
   // [penalty_diag] [penalties]
   // [penalty_left] [penalties to compute]
   // It uses temporary buffers in order to do an inline replacement of the penalty_here array.
-  template <typename idx_t, typename val_t>
+  template <typename val_t>
   __device__ __forceinline__ void
   compute_segment(val_t &query_val,
                   // penalty_left is not read when NO_REF_DEL is defined
                   val_t (&ref)[SEGMENT_SIZE], [[maybe_unused]] val_t &penalty_left,
                   val_t (&penalty_here)[SEGMENT_SIZE], val_t &penalty_diag,
                   // query_batch is only read when HIP_DEBUG is defined
-                  val_t (&penalty_temp)[2], [[maybe_unused]] idxt query_batch
+                  val_t (&penalty_temp)[2], [[maybe_unused]] int query_batch
 #ifdef HIP_DEBUG
                   ,
-                  idxt &wave, const idx_t &thread_id, idx_t block_id, idxt ref_batch, float4 *debug_data
+                  int wave, int thread_id, int block_id, int ref_batch, float4 *debug_data
 #endif
   )
   {
@@ -119,10 +119,10 @@ namespace FullDTW
 #endif
   }
 
-  template <typename idx_t, typename val_t>
+  template <typename val_t>
   __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
                       // num_entries is never read, and device_last_row only when QUERY_BATCH > 1
-                      [[maybe_unused]] idx_t num_entries, [[maybe_unused]] val_t *device_last_row
+                      [[maybe_unused]] int num_entries, [[maybe_unused]] val_t *device_last_row
 #ifdef HIP_DEBUG
                       ,
                       float4 *debug_data
@@ -130,8 +130,8 @@ namespace FullDTW
   )
   {
     // Indexing variables
-    const auto block_id = static_cast<idx_t>(blockIdx.x);
-    const auto thread_id = static_cast<idx_t>(threadIdx.x);
+    const int block_id = static_cast<int>(blockIdx.x);
+    const int thread_id = static_cast<int>(threadIdx.x);
 
     // Penalties
     val_t penalty_temp[2];
@@ -149,7 +149,7 @@ namespace FullDTW
 #endif
 
 #pragma unroll
-    for (idxt query_batch = 0; query_batch < QUERY_BATCH; query_batch++)
+    for (int query_batch = 0; query_batch < QUERY_BATCH; query_batch++)
     {
       // ~~~~ Initialization ~~~~
       val_t penalty_left = INFINITY;
@@ -163,7 +163,7 @@ namespace FullDTW
           query[(block_id * QUERY_LEN) + (query_batch * QUERY_BATCH_SIZE) + thread_id];
 
 #pragma unroll
-      for (idxt i = 0; i < SEGMENT_SIZE; i++)
+      for (int i = 0; i < SEGMENT_SIZE; i++)
       {
         // The reference has been rearranged in ref for memory access optimizations
         // (Hence the striding by 'WARP_SIZE')
@@ -175,7 +175,7 @@ namespace FullDTW
       if (query_batch > 0)
       {
 #pragma unroll
-        for (idxt i = 0; i < SEGMENT_SIZE; i++)
+        for (int i = 0; i < SEGMENT_SIZE; i++)
         {
           penalty_here[i] =
               device_last_row[block_id * REF_LEN + thread_id + i * WARP_SIZE];
@@ -208,17 +208,17 @@ namespace FullDTW
 
       // Fill in the matrix in wavefront parallel manner
       new_query_val = __shfl_down(new_query_val, 1);
-      for (idxt wave = 1; wave <= NUM_WAVES; wave++)
+      for (int wave = 1; wave <= NUM_WAVES; wave++)
       {
         // If thead_id is between (wave-QUERY_BATCH_SIZE) and (wave-1), it participates in this wave
         if (((wave - QUERY_BATCH_SIZE) <= thread_id) && (thread_id <= (wave - 1)))
         {
-          compute_segment<idx_t, val_t>(query_val, ref_segment,
-                                        penalty_left, penalty_here, penalty_diag,
-                                        penalty_temp, query_batch
+          compute_segment<val_t>(query_val, ref_segment,
+                                 penalty_left, penalty_here, penalty_diag,
+                                 penalty_temp, query_batch
 #ifdef HIP_DEBUG
-                                        ,
-                                        wave, thread_id, block_id, 0, debug_data
+                                 ,
+                                 wave, thread_id, block_id, 0, debug_data
 #endif
           );
           penalty_diag = penalty_left;
@@ -269,7 +269,7 @@ namespace FullDTW
 
 // write last row to shared memory
 #if QUERY_BATCH > 1
-      for (idxt i = 0; i < SEGMENT_SIZE; i++)
+      for (int i = 0; i < SEGMENT_SIZE; i++)
       {
         device_last_row[block_id * REF_LEN + thread_id + i * WARP_SIZE] =
             penalty_here[i];
@@ -278,13 +278,13 @@ namespace FullDTW
 
       // For all ref batches > 0, except the last one
 #if REF_BATCH > 1
-      for (idxt ref_batch = 1; ref_batch < REF_BATCH_MINUS_ONE; ref_batch++)
+      for (int ref_batch = 1; ref_batch < REF_BATCH_MINUS_ONE; ref_batch++)
       {
         // Initialize penalties
         penalty_left = INFINITY;
         if (query_batch == 0)
         {
-          for (auto i = 0; i < SEGMENT_SIZE; i++)
+          for (int i = 0; i < SEGMENT_SIZE; i++)
           {
             penalty_here[i] = INFINITY;
           }
@@ -292,7 +292,7 @@ namespace FullDTW
         }
         else
         {
-          for (auto i = 0; i < SEGMENT_SIZE; i++)
+          for (int i = 0; i < SEGMENT_SIZE; i++)
           {
             penalty_here[i] =
                 device_last_row[block_id * REF_LEN + ref_batch * REF_TILE_SIZE +
@@ -323,16 +323,16 @@ namespace FullDTW
           penalty_left = penalty_last_col[0];
         }
         new_query_val = __shfl_down(new_query_val, 1);
-        for (idxt i = 0; i < SEGMENT_SIZE; i++)
+        for (int i = 0; i < SEGMENT_SIZE; i++)
         {
           ref_segment[i] = ref[ref_batch * REF_TILE_SIZE + thread_id + i * WARP_SIZE];
         }
         // Calculate full matrix in wavefront parallel manner, multiple cells per thread
-        for (idxt wave = 1; wave <= NUM_WAVES; wave++)
+        for (int wave = 1; wave <= NUM_WAVES; wave++)
         {
           if (((wave - QUERY_BATCH_SIZE) <= thread_id) && (thread_id <= (wave - 1)))
           {
-            compute_segment<idx_t, val_t>(
+            compute_segment<val_t>(
                 query_val, ref_segment, penalty_left,
                 penalty_here, penalty_diag, penalty_temp, query_batch
 #ifdef HIP_DEBUG
@@ -387,7 +387,7 @@ namespace FullDTW
 
 // write last row to smem
 #if QUERY_BATCH > 1
-        for (idxt i = 0; i < SEGMENT_SIZE; i++)
+        for (int i = 0; i < SEGMENT_SIZE; i++)
         {
           device_last_row[block_id * REF_LEN + ref_batch * REF_TILE_SIZE +
                           thread_id + i * WARP_SIZE] = penalty_here[i];
@@ -400,7 +400,7 @@ namespace FullDTW
       penalty_left = INFINITY;
       if (query_batch == 0)
       {
-        for (auto i = 0; i < SEGMENT_SIZE; i++)
+        for (int i = 0; i < SEGMENT_SIZE; i++)
         {
           penalty_here[i] = INFINITY;
         }
@@ -408,7 +408,7 @@ namespace FullDTW
       }
       else
       {
-        for (auto i = 0; i < SEGMENT_SIZE; i++)
+        for (int i = 0; i < SEGMENT_SIZE; i++)
         {
           penalty_here[i] =
               // device_last_row[block_id * REF_LEN + REF_LEN - REF_TILE_SIZE +
@@ -439,18 +439,18 @@ namespace FullDTW
         penalty_left = penalty_last_col[0];
       }
       new_query_val = __shfl_down(new_query_val, 1);
-      for (idxt i = 0; i < SEGMENT_SIZE; i++)
+      for (int i = 0; i < SEGMENT_SIZE; i++)
       {
         ref_segment[i] =
             ref[REF_BATCH_MINUS_ONE * REF_TILE_SIZE + thread_id + i * WARP_SIZE];
       }
       // Calculate full matrix in wavefront parallel manner, multiple cells per thread
-      for (idxt wave = 1; wave <= NUM_WAVES; wave++)
+      for (int wave = 1; wave <= NUM_WAVES; wave++)
       {
         // If thread 'thread_id' is participating in this wave, compute it's segment
         if (((wave - QUERY_BATCH_SIZE) <= thread_id) && (thread_id <= (wave - 1)))
         {
-          compute_segment<idx_t, val_t>(
+          compute_segment<val_t>(
               query_val, ref_segment, penalty_left,
               penalty_here, penalty_diag, penalty_temp, query_batch
 #ifdef HIP_DEBUG
@@ -489,13 +489,13 @@ namespace FullDTW
 
       // write last row to smem
 #if QUERY_BATCH > 1
-      for (idxt i = 0; i < SEGMENT_SIZE; i++)
+      for (int i = 0; i < SEGMENT_SIZE; i++)
       {
         device_last_row[block_id * REF_LEN + REF_LEN - REF_TILE_SIZE + thread_id +
                         i * WARP_SIZE] = penalty_here[i];
       }
 
-      // for (idxt i = 0; i < SEGMENT_SIZE; i++)
+      // for (int i = 0; i < SEGMENT_SIZE; i++)
       // {
       //   device_last_row[block_id * REF_LEN + REF_BATCH_MINUS_ONE * REF_TILE_SIZE +
       //                   thread_id + i * WARP_SIZE] = penalty_here[i];

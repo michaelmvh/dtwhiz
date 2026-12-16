@@ -41,17 +41,17 @@ static_assert(referenceHoldsAtLeastOneTile(REF_LEN, SEGMENT_SIZE, WARP_SIZE) &&
 namespace
 {
 
-  // The type arguments are those of the real launch in DTW.hpp, DTW<idx_t, val_t>
-  // with idx_t = idxt, except that here val_t is also instantiated as TrackedFloat.
+  // The real launch in DTW.hpp instantiates the kernel as DTW<val_t> with val_t = value_t
+  // (float). Here it is also instantiated with TrackedFloat.
   void call_kernel_with_tracked_values(warp_emulator::TrackedFloat *ref, warp_emulator::TrackedFloat *query,
                                        warp_emulator::TrackedFloat *dist, int num_entries,
                                        warp_emulator::TrackedFloat *device_last_row,
                                        [[maybe_unused]] warp_emulator::EmulatedFloat4 *debug_data)
   {
-    FullDTW::DTW<idxt, warp_emulator::TrackedFloat>(ref, query, dist, num_entries, device_last_row
+    FullDTW::DTW<warp_emulator::TrackedFloat>(ref, query, dist, num_entries, device_last_row
 #ifdef HIP_DEBUG
-                                                    ,
-                                                    debug_data
+                                              ,
+                                              debug_data
 #endif
     );
   }
@@ -59,10 +59,10 @@ namespace
   void call_kernel_with_plain_floats(float *ref, float *query, float *dist, int num_entries, float *device_last_row,
                                      [[maybe_unused]] warp_emulator::EmulatedFloat4 *debug_data)
   {
-    FullDTW::DTW<idxt, value_t>(ref, query, dist, num_entries, device_last_row
+    FullDTW::DTW<value_t>(ref, query, dist, num_entries, device_last_row
 #ifdef HIP_DEBUG
-                                ,
-                                debug_data
+                          ,
+                          debug_data
 #endif
     );
   }

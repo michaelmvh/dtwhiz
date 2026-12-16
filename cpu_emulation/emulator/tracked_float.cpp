@@ -10,7 +10,7 @@ namespace warp_emulator
 
   TrackedFloat tracked_result(float value, bool is_initialised)
   {
-    return TrackedFloat(TrackedFloat::Observation{value, is_initialised});
+    return TrackedFloat(TrackedFloat::Observation{.value = value, .is_initialised = is_initialised});
   }
 
   TrackedFloat::TrackedFloat() : value_(std::numeric_limits<float>::quiet_NaN()), is_initialised_(false)
@@ -25,9 +25,9 @@ namespace warp_emulator
     {
       // Special case: an out-of-bounds read. The memory is deliberately not
       // touched; the kernel gets an uninitialised NaN instead.
-      return Observation{std::numeric_limits<float>::quiet_NaN(), false};
+      return Observation{.value = std::numeric_limits<float>::quiet_NaN(), .is_initialised = false};
     }
-    return Observation{value_, is_initialised_};
+    return Observation{.value = value_, .is_initialised = is_initialised_};
   }
 
   TrackedFloat::TrackedFloat(const TrackedFloat &source) : TrackedFloat(source.observe()) {}
@@ -79,23 +79,23 @@ namespace warp_emulator
 
   TrackedFloat operator+(const TrackedFloat &left, const TrackedFloat &right)
   {
-    return apply(left, right, [](float a, float b)
-                 { return a + b; });
+    return apply(left, right, [](float left_value, float right_value)
+                 { return left_value + right_value; });
   }
   TrackedFloat operator-(const TrackedFloat &left, const TrackedFloat &right)
   {
-    return apply(left, right, [](float a, float b)
-                 { return a - b; });
+    return apply(left, right, [](float left_value, float right_value)
+                 { return left_value - right_value; });
   }
   TrackedFloat operator*(const TrackedFloat &left, const TrackedFloat &right)
   {
-    return apply(left, right, [](float a, float b)
-                 { return a * b; });
+    return apply(left, right, [](float left_value, float right_value)
+                 { return left_value * right_value; });
   }
   TrackedFloat operator/(const TrackedFloat &left, const TrackedFloat &right)
   {
-    return apply(left, right, [](float a, float b)
-                 { return a / b; });
+    return apply(left, right, [](float left_value, float right_value)
+                 { return left_value / right_value; });
   }
   TrackedFloat operator-(const TrackedFloat &operand)
   {
@@ -105,23 +105,23 @@ namespace warp_emulator
 
   bool operator<(const TrackedFloat &left, const TrackedFloat &right)
   {
-    return compare(left, right, [](float a, float b)
-                   { return a < b; });
+    return compare(left, right, [](float left_value, float right_value)
+                   { return left_value < right_value; });
   }
   bool operator>(const TrackedFloat &left, const TrackedFloat &right)
   {
-    return compare(left, right, [](float a, float b)
-                   { return a > b; });
+    return compare(left, right, [](float left_value, float right_value)
+                   { return left_value > right_value; });
   }
   bool operator<=(const TrackedFloat &left, const TrackedFloat &right)
   {
-    return compare(left, right, [](float a, float b)
-                   { return a <= b; });
+    return compare(left, right, [](float left_value, float right_value)
+                   { return left_value <= right_value; });
   }
   bool operator>=(const TrackedFloat &left, const TrackedFloat &right)
   {
-    return compare(left, right, [](float a, float b)
-                   { return a >= b; });
+    return compare(left, right, [](float left_value, float right_value)
+                   { return left_value >= right_value; });
   }
   // Special case: -Wfloat-equal is switched off for the next two functions.
   // They ARE the kernel's `==` and `!=` on float values, so a float comparison
@@ -130,13 +130,13 @@ namespace warp_emulator
 #pragma GCC diagnostic ignored "-Wfloat-equal"
   bool operator==(const TrackedFloat &left, const TrackedFloat &right)
   {
-    return compare(left, right, [](float a, float b)
-                   { return a == b; });
+    return compare(left, right, [](float left_value, float right_value)
+                   { return left_value == right_value; });
   }
   bool operator!=(const TrackedFloat &left, const TrackedFloat &right)
   {
-    return compare(left, right, [](float a, float b)
-                   { return a != b; });
+    return compare(left, right, [](float left_value, float right_value)
+                   { return left_value != right_value; });
   }
 #pragma GCC diagnostic pop
 
@@ -148,13 +148,13 @@ namespace warp_emulator
     // Special case: the result counts as uninitialised if EITHER operand is,
     // even when the initialised one is the smaller, because which one "won"
     // was decided by looking at garbage.
-    return apply(first, second, [](float a, float b)
-                 { return std::fmin(a, b); });
+    return apply(first, second, [](float left_value, float right_value)
+                 { return std::fmin(left_value, right_value); });
   }
   TrackedFloat max(const TrackedFloat &first, const TrackedFloat &second)
   {
-    return apply(first, second, [](float a, float b)
-                 { return std::fmax(a, b); });
+    return apply(first, second, [](float left_value, float right_value)
+                 { return std::fmax(left_value, right_value); });
   }
   TrackedFloat __fmaf_rn(const TrackedFloat &multiplicand, const TrackedFloat &multiplier, const TrackedFloat &addend)
   {

@@ -12,6 +12,10 @@
 #include "emulator/tracked_float.hpp"
 #include "emulator/warp_launch.hpp" // also declares threadIdx and blockIdx
 
+// Everything below has a name that HIP chose and the kernel uses. Names with two
+// underscores are otherwise reserved for the compiler, hence:
+// NOLINTBEGIN(bugprone-reserved-identifier)
+
 // Function qualifiers: on the CPU every function is an ordinary function.
 #define __device__
 #define __global__
@@ -36,7 +40,7 @@
 // capture where the call is, so the emulator can check that all threads are at
 // the same one.
 template <typename Value>
-Value __shfl_up(Value value, unsigned lane_delta, int width = ::warp_emulator::shuffle_width_of_whole_warp,
+Value __shfl_up(const Value &value, unsigned lane_delta, int width = ::warp_emulator::shuffle_width_of_whole_warp,
                 const char *calling_file = __builtin_FILE(), int calling_line = __builtin_LINE())
 {
   return ::warp_emulator::exchange_through_shuffle(::warp_emulator::ShuffleDirection::up, value, lane_delta, width,
@@ -44,7 +48,7 @@ Value __shfl_up(Value value, unsigned lane_delta, int width = ::warp_emulator::s
 }
 
 template <typename Value>
-Value __shfl_down(Value value, unsigned lane_delta, int width = ::warp_emulator::shuffle_width_of_whole_warp,
+Value __shfl_down(const Value &value, unsigned lane_delta, int width = ::warp_emulator::shuffle_width_of_whole_warp,
                   const char *calling_file = __builtin_FILE(), int calling_line = __builtin_LINE())
 {
   return ::warp_emulator::exchange_through_shuffle(::warp_emulator::ShuffleDirection::down, value, lane_delta, width,
@@ -63,10 +67,14 @@ inline float __fmaf_rn(float multiplicand, float multiplier, float addend)
 
 // float4, as written by HIP_DEBUG builds of the kernel.
 using float4 = ::warp_emulator::EmulatedFloat4;
-inline float4 make_float4(const ::warp_emulator::TrackedFloat &x, const ::warp_emulator::TrackedFloat &y,
-                          const ::warp_emulator::TrackedFloat &z, const ::warp_emulator::TrackedFloat &w)
+inline float4 make_float4(const ::warp_emulator::TrackedFloat &x_component,
+                          const ::warp_emulator::TrackedFloat &y_component,
+                          const ::warp_emulator::TrackedFloat &z_component,
+                          const ::warp_emulator::TrackedFloat &w_component)
 {
-  return ::warp_emulator::make_emulated_float4(x, y, z, w);
+  return ::warp_emulator::make_emulated_float4(x_component, y_component, z_component, w_component);
 }
+
+// NOLINTEND(bugprone-reserved-identifier)
 
 #endif

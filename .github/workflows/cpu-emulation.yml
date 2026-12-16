@@ -7,6 +7,10 @@ on: [push, pull_request]
 permissions:
   contents: read
 
+env:
+  # Pinned as in cpp.yml. clang-tidy itself is pinned in cpu_emulation/Makefile.
+  UV_VERSION: "0.12.21"
+
 # A newer push to the same branch replaces a run that is still going.
 concurrency:
   group: cpu-emulation-${{ github.ref }}
@@ -37,3 +41,19 @@ jobs:
         run: >
           make -j"$(nproc)" check CXX=${{ matrix.compiler }} SANITIZE=${{ matrix.sanitize }}
           SHAPE_SET=${{ matrix.sanitize == 1 && 'reduced' || 'all' }}
+
+  static-analysis:
+    name: clang-tidy on the emulator, the harness and the kernel as they compile it
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install uv (runs the pinned clang-tidy)
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: clang-tidy
+        run: make -C cpu_emulation tidy

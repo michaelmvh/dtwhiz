@@ -4,6 +4,7 @@
 #include <memory>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "logical_thread_fibers.hpp"
@@ -25,14 +26,16 @@ namespace warp_emulator
     public:
       explicit ReproducibleRandomNumbers(std::uint64_t seed) : state_(seed) {}
 
+      // NOLINTBEGIN(readability-magic-numbers): the constants are those of the published SplitMix64 algorithm.
       std::uint64_t next()
       {
-        state_ += 0x9E3779B97F4A7C15ull;
+        state_ += std::uint64_t{0x9E3779B97F4A7C15};
         std::uint64_t mixed = state_;
-        mixed = (mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9ull;
-        mixed = (mixed ^ (mixed >> 27)) * 0x94D049BB133111EBull;
+        mixed = (mixed ^ (mixed >> 30)) * std::uint64_t{0xBF58476D1CE4E5B9};
+        mixed = (mixed ^ (mixed >> 27)) * std::uint64_t{0x94D049BB133111EB};
         return mixed ^ (mixed >> 31);
       }
+      // NOLINTEND(readability-magic-numbers)
 
     private:
       std::uint64_t state_;
@@ -47,13 +50,13 @@ namespace warp_emulator
       case Schedule::Order::ascending_thread_index:
         break;
       case Schedule::Order::descending_thread_index:
-        std::reverse(order.begin(), order.end());
+        std::ranges::reverse(order);
         break;
       case Schedule::Order::seeded_random:
         // Fisher-Yates shuffle.
         for (std::size_t remaining = order.size(); remaining > 1; remaining--)
         {
-          const std::size_t chosen = static_cast<std::size_t>(random_numbers.next() % remaining);
+          const auto chosen = static_cast<std::size_t>(random_numbers.next() % remaining);
           std::swap(order[remaining - 1], order[chosen]);
         }
         break;
@@ -82,8 +85,8 @@ namespace warp_emulator
                        const std::function<void()> &kernel_call, ReproducibleRandomNumbers &random_numbers,
                        WarpLaunchOutcome &outcome)
     {
-      const std::size_t warp_size = static_cast<std::size_t>(settings.warp_size);
-      memory_checker.reset_shared_memory_for_new_block();
+      const auto warp_size = static_cast<std::size_t>(settings.warp_size);
+      MemoryChecker::reset_shared_memory_for_new_block();
       memory_checker.begin_next_step("the start of the kernel");
 
       LogicalThreadFibers logical_threads(settings.warp_size, kernel_call);
@@ -220,9 +223,13 @@ namespace warp_emulator
                                            const std::function<void()> &kernel_call)
   {
     // The limits of what AccessHistory can record (see memory_checker.hpp).
-    if (settings.warp_size < 1 || settings.warp_size > 254 || settings.block_count < 1 || settings.block_count > 65534)
+    constexpr int largest_warp_size = AccessHistory::no_thread - 1;
+    constexpr int largest_block_count = AccessHistory::no_block - 1;
+    if (settings.warp_size < 1 || settings.warp_size > largest_warp_size || settings.block_count < 1 ||
+        settings.block_count > largest_block_count)
     {
-      throw std::invalid_argument("the warp emulator supports 1..254 threads per block and 1..65534 blocks");
+      throw std::invalid_argument("the warp emulator supports 1.." + std::to_string(largest_warp_size) +
+                                  " threads per block and 1.." + std::to_string(largest_block_count) + " blocks");
     }
     WarpLaunchOutcome outcome;
     ReproducibleRandomNumbers random_numbers(settings.schedule.random_seed);

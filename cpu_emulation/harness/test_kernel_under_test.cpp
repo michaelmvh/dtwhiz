@@ -16,13 +16,15 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
+#include <exception>
+#include <iostream>
 #include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "harness/emulated_kernel_run.hpp"
+#include "harness/float_bits.hpp"
 #include "harness/kernel_under_test.hpp"
 #include "harness/reference_dtw.hpp"
 #include "harness/test_signals.hpp"
@@ -44,7 +46,7 @@ namespace
 
   bool is_exactly(const KernelOutputValue &kernel_value, float reference_value)
   {
-    return kernel_value.is_initialised && std::memcmp(&kernel_value.value, &reference_value, sizeof(float)) == 0;
+    return kernel_value.is_initialised && have_the_same_bits(kernel_value.value, reference_value);
   }
 
   // Describes the first place where a run's outputs differ from the reference
@@ -80,12 +82,10 @@ namespace
             const ComparedComponent components[] = {
                 // Special case: a NO_REF_DEL build records the cost to the left
                 // but never uses it, so it is not required to be right.
-                {"cost to the left", cell.cost_to_the_left, reference.cost_to_the_left(query_index, reference_index),
-                 !kernel.forbids_reference_deletion},
-                {"cost above", cell.cost_above, reference.cost_above(query_index, reference_index), true},
-                {"cost on the diagonal", cell.cost_on_the_diagonal,
-                 reference.cost_on_the_diagonal(query_index, reference_index), true},
-                {"cost", cell.cost, reference.cost(query_index, reference_index), true},
+                {.name = "cost to the left", .kernel_value = cell.cost_to_the_left, .reference_value = reference.cost_to_the_left(query_index, reference_index), .is_used_by_this_build = !kernel.forbids_reference_deletion},
+                {.name = "cost above", .kernel_value = cell.cost_above, .reference_value = reference.cost_above(query_index, reference_index), .is_used_by_this_build = true},
+                {.name = "cost on the diagonal", .kernel_value = cell.cost_on_the_diagonal, .reference_value = reference.cost_on_the_diagonal(query_index, reference_index), .is_used_by_this_build = true},
+                {.name = "cost", .kernel_value = cell.cost, .reference_value = reference.cost(query_index, reference_index), .is_used_by_this_build = true},
             };
             for (const ComparedComponent &component : components)
             {
@@ -152,8 +152,8 @@ namespace
   // not compared.
   bool plain_float_run_matches(const KernelRunResult &tracked, const KernelRunResult &plain)
   {
-    const auto same_bits = [](const KernelOutputValue &a, const KernelOutputValue &b)
-    { return std::memcmp(&a.value, &b.value, sizeof(float)) == 0; };
+    const auto same_bits = [](const KernelOutputValue &tracked_value, const KernelOutputValue &plain_value)
+    { return have_the_same_bits(tracked_value.value, plain_value.value); };
     for (std::size_t read_index = 0; read_index < tracked.distances.size(); read_index++)
     {
       if (!same_bits(tracked.distances[read_index], plain.distances[read_index]))
@@ -205,6 +205,7 @@ namespace
     }
 
     std::vector<KernelRunResult> runs;
+    runs.reserve(schedules.size());
     for (const warp_emulator::Schedule &schedule : schedules)
     {
       runs.push_back(run_kernel_with_tracked_values(kernel, signals, schedule));
@@ -266,7 +267,7 @@ namespace
       // wrong_value means wrong whatever the schedule.
       if (schedules_matching_reference.empty())
       {
-        issues.emplace("wrong_value", *first_difference_from_reference);
+        issues.emplace("wrong_value", first_difference_from_reference.value_or("no difference was recorded"));
       }
       for (const KernelRunResult &run : runs)
       {
@@ -317,15 +318,16 @@ namespace
 
 } // namespace
 
-int main(int argument_count, char **arguments)
+// Runs every test of this kernel and prints one result line per finding.
+static void run_all_tests(int argument_count, char **arguments)
 {
   const std::uint64_t random_schedule_seed = (argument_count > 1) ? std::strtoull(arguments[1], nullptr, 10) : 1;
 
   using Order = warp_emulator::Schedule::Order;
   const std::vector<warp_emulator::Schedule> schedules = {
-      {Order::ascending_thread_index, 0},
-      {Order::descending_thread_index, 0},
-      {Order::seeded_random, random_schedule_seed},
+      {.order = Order::ascending_thread_index, .random_seed = 0},
+      {.order = Order::descending_thread_index, .random_seed = 0},
+      {.order = Order::seeded_random, .random_seed = random_schedule_seed},
   };
 
   const KernelUnderTest &kernel = kernel_under_test;
@@ -334,5 +336,20 @@ int main(int argument_count, char **arguments)
   {
     test_one_data_set(kernel, signals, schedules);
   }
-  return 0;
+}
+
+int main(int argument_count, char **arguments)
+{
+  try
+  {
+    run_all_tests(argument_count, arguments);
+    return 0;
+  }
+  catch (const std::exception &error)
+  {
+    // Special case: the emulator itself gave up (for example on a shape it cannot
+    // represent). That is a failure of the test program, not a finding about the kernel.
+    std::cerr << "test_kernel stopped with an error: " << error.what() << "\n";
+    return 2;
+  }
 }

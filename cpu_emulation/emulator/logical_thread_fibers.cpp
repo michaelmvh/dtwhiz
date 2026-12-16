@@ -9,7 +9,7 @@
 
 // AddressSanitizer keeps its own picture of "the current stack" and has to be
 // told about every switch to a different one.
-#if defined(__SANITIZE_ADDRESS__)
+#ifdef __SANITIZE_ADDRESS__
 #define WARP_EMULATOR_BUILT_WITH_ADDRESS_SANITIZER 1
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer)
@@ -41,13 +41,13 @@
 extern "C" void warp_emulator_switch_stack(void **save_current_stack_pointer_here, void *stack_pointer_to_continue_on);
 
 // Apple's object format prefixes C symbol names with an underscore.
-#if defined(__APPLE__)
+#ifdef __APPLE__
 #define WARP_EMULATOR_ASSEMBLY_NAME "_warp_emulator_switch_stack"
 #else
 #define WARP_EMULATOR_ASSEMBLY_NAME "warp_emulator_switch_stack"
 #endif
 
-#if defined(__x86_64__)
+#ifdef __x86_64__
 
 // System V x86-64 calling convention: rbx, rbp and r12-r15 must be preserved.
 // Arguments arrive in rdi and rsi.
@@ -128,7 +128,9 @@ namespace warp_emulator
   namespace
   {
     // Generous: the kernel's frame is small, but sanitizer builds enlarge every frame.
-    constexpr std::size_t stack_bytes_per_logical_thread = 512 * 1024;
+    constexpr std::size_t stack_bytes_per_logical_thread = std::size_t{512} * 1024;
+    // What both supported processors require of the stack pointer at a call.
+    constexpr std::uintptr_t stack_alignment_bytes = 16;
   } // namespace
 
   struct LogicalThreadFibers::Implementation
@@ -177,12 +179,13 @@ namespace warp_emulator
     // saved registers zero, and the entry point as the address to return to.
     static void prepare_first_switch(Fiber &fiber)
     {
-      const std::uintptr_t end_of_stack = reinterpret_cast<std::uintptr_t>(fiber.stack.get() + stack_bytes_per_logical_thread);
-      const std::uintptr_t aligned_end_of_stack = end_of_stack & ~static_cast<std::uintptr_t>(15);
-      char *saved_frame = reinterpret_cast<char *>(aligned_end_of_stack - saved_frame_bytes);
+      char *const end_of_stack = fiber.stack.get() + stack_bytes_per_logical_thread;
+      const std::uintptr_t bytes_past_an_aligned_address = reinterpret_cast<std::uintptr_t>(end_of_stack) % stack_alignment_bytes;
+      char *const aligned_end_of_stack = end_of_stack - bytes_past_an_aligned_address;
+      char *const saved_frame = aligned_end_of_stack - saved_frame_bytes;
       std::memset(saved_frame, 0, saved_frame_bytes);
       void (*entry_point)() = &fiber_entry_point;
-      std::memcpy(saved_frame + return_address_offset_in_saved_frame, &entry_point, sizeof(entry_point));
+      std::memcpy(saved_frame + return_address_offset_in_saved_frame, static_cast<const void *>(&entry_point), sizeof(entry_point));
       fiber.saved_stack_pointer = saved_frame;
     }
   };

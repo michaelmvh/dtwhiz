@@ -27,10 +27,10 @@ namespace warp_emulator
 
     // Called by the launcher: runs the thread until it next suspends or its body returns.
     void run_until_next_suspension(int thread_index);
-    bool has_finished(int thread_index) const;
+    [[nodiscard]] bool has_finished(int thread_index) const;
 
     // The memory a thread's local variables live in.
-    const void *first_byte_of_stack(int thread_index) const;
+    [[nodiscard]] const void *first_byte_of_stack(int thread_index) const;
     static std::size_t byte_count_of_each_stack();
 
     // Called from inside a thread body: hands control back to the launcher.

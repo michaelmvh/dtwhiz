@@ -14,6 +14,7 @@
 #include <fnmatch.h>
 
 #include <cstdio>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -82,7 +83,8 @@ namespace
 
 } // namespace
 
-int main(int argument_count, char **arguments)
+// Returns the exit status: 0 if the results agree with the expectations, 1 if not, 2 if it could not tell.
+static int compare_results_with_expectations(int argument_count, char **arguments)
 {
   const bool only_some_tests_ran = argument_count == 4 && std::string(arguments[1]) == "--only-some-tests-ran";
   if (argument_count != 3 && !only_some_tests_ran)
@@ -155,7 +157,7 @@ int main(int argument_count, char **arguments)
   for (const auto &[test_and_issue, description] : observed_issues)
   {
     tests_with_issues.insert(test_and_issue.first);
-    if (expected_issues.count(test_and_issue) == 0)
+    if (!expected_issues.contains(test_and_issue))
     {
       problem_count += 1;
       std::cout << "UNEXPECTED FAILURE  " << test_and_issue.first << "  " << test_and_issue.second << "\n    "
@@ -173,7 +175,7 @@ int main(int argument_count, char **arguments)
   }
   for (const auto &[test_and_issue, line_number] : expected_issues)
   {
-    if (observed_issues.count(test_and_issue) == 0)
+    if (!observed_issues.contains(test_and_issue))
     {
       problem_count += 1;
       std::cout << "EXPECTED FAILURE DID NOT HAPPEN  " << test_and_issue.first << "  " << test_and_issue.second
@@ -224,4 +226,17 @@ int main(int argument_count, char **arguments)
   }
   std::cout << "\nPASSED: the results agree exactly with " << expected_failures_file_name << "\n";
   return 0;
+}
+
+int main(int argument_count, char **arguments)
+{
+  try
+  {
+    return compare_results_with_expectations(argument_count, arguments);
+  }
+  catch (const std::exception &error)
+  {
+    std::cerr << "check_results_against_expected_failures stopped with an error: " << error.what() << "\n";
+    return 2;
+  }
 }

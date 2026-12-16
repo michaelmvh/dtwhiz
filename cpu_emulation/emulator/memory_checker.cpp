@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace warp_emulator
 {
@@ -142,8 +143,7 @@ namespace warp_emulator
         const std::uintptr_t guard_bytes = buffer.guard_value_count * sizeof(TrackedFloat);
         const std::uintptr_t buffer_bytes = buffer.value_count * sizeof(TrackedFloat);
         watched_address_ranges_.push_back(WatchedAddressRange{
-            reinterpret_cast<std::uintptr_t>(buffer.first_value) - guard_bytes, guard_bytes + buffer_bytes + guard_bytes,
-            &buffer});
+            .first_guard_byte = reinterpret_cast<std::uintptr_t>(buffer.first_value) - guard_bytes, .byte_count_including_guards = guard_bytes + buffer_bytes + guard_bytes, .buffer = &buffer});
       }
     }
     shared_memory_layout_version_of_ranges_ = shared_memory_layout_version;
@@ -155,7 +155,7 @@ namespace warp_emulator
     {
       rebuild_watched_address_ranges();
     }
-    const std::uintptr_t address_as_integer = reinterpret_cast<std::uintptr_t>(address);
+    const auto address_as_integer = reinterpret_cast<std::uintptr_t>(address);
     if (address_as_integer - running_thread_stack_start_ < running_thread_stack_byte_count_)
     {
       return Location{}; // the common case: a local variable of the running thread
@@ -168,12 +168,12 @@ namespace warp_emulator
       {
         continue;
       }
-      const std::ptrdiff_t byte_offset = static_cast<std::ptrdiff_t>(
+      const auto byte_offset = static_cast<std::ptrdiff_t>(
           address_as_integer - reinterpret_cast<std::uintptr_t>(range.buffer->first_value));
-      const std::ptrdiff_t value_size = static_cast<std::ptrdiff_t>(sizeof(TrackedFloat));
+      const auto value_size = static_cast<std::ptrdiff_t>(sizeof(TrackedFloat));
       if (byte_offset >= 0 && byte_offset < static_cast<std::ptrdiff_t>(range.buffer->value_count) * value_size)
       {
-        return Location{range.buffer, byte_offset / value_size, true};
+        return Location{.buffer = range.buffer, .value_index = byte_offset / value_size, .is_in_bounds = true};
       }
       // In this buffer's guard band. Special case: keep looking, because the
       // address may still be inside a neighbouring buffer (two `__shared__`
@@ -183,16 +183,16 @@ namespace warp_emulator
         // Division that rounds towards minus infinity, so that one value before the buffer is index -1.
         const std::ptrdiff_t value_index =
             (byte_offset >= 0) ? byte_offset / value_size : -((-byte_offset + value_size - 1) / value_size);
-        location_in_a_guard_band = Location{range.buffer, value_index, false};
+        location_in_a_guard_band = Location{.buffer = range.buffer, .value_index = value_index, .is_in_bounds = false};
       }
     }
     return location_in_a_guard_band;
   }
 
-  std::string MemoryChecker::describe(const Location &location) const
+  std::string MemoryChecker::describe(const Location &location)
   {
     const WatchedBuffer &buffer = *location.buffer;
-    const std::ptrdiff_t values_per_element = static_cast<std::ptrdiff_t>(buffer.values_per_kernel_element);
+    const auto values_per_element = static_cast<std::ptrdiff_t>(buffer.values_per_kernel_element);
     // Rounds towards minus infinity so that a negative value index gives a negative element index.
     const std::ptrdiff_t element_index = (location.value_index >= 0)
                                              ? location.value_index / values_per_element
@@ -238,7 +238,7 @@ namespace warp_emulator
     WatchedBuffer &buffer = *location.buffer;
     AccessHistory &history = buffer.access_histories[static_cast<std::size_t>(location.value_index)];
 
-    if (history.step_of_last_write == current_step_ && history.thread_of_last_write != running_thread_index_)
+    if (history.step_of_last_write == current_step_ && std::cmp_not_equal(history.thread_of_last_write, running_thread_index_))
     {
       findings_.record_issue("data_race/" + buffer.name, [&]
                              { return "block " + std::to_string(running_block_index_) + ": thread " +
@@ -246,7 +246,7 @@ namespace warp_emulator
                                       std::to_string(running_thread_index_) + " reads " + describe(location) +
                                       " in the same step, the one after " + description_of_current_step_start_; });
     }
-    if (history.block_of_last_write != AccessHistory::no_block && history.block_of_last_write != running_block_index_)
+    if (history.block_of_last_write != AccessHistory::no_block && std::cmp_not_equal(history.block_of_last_write, running_block_index_))
     {
       findings_.record_issue("cross_block_conflict/" + buffer.name, [&]
                              { return "block " + std::to_string(history.block_of_last_write) + " writes and block " +
@@ -266,11 +266,11 @@ namespace warp_emulator
       history.first_reading_thread_in_step = static_cast<std::uint8_t>(running_thread_index_);
       history.several_threads_read_in_step = false;
     }
-    else if (history.first_reading_thread_in_step != running_thread_index_)
+    else if (std::cmp_not_equal(history.first_reading_thread_in_step, running_thread_index_))
     {
       history.several_threads_read_in_step = true;
     }
-    if (history.block_of_last_read != AccessHistory::no_block && history.block_of_last_read != running_block_index_)
+    if (history.block_of_last_read != AccessHistory::no_block && std::cmp_not_equal(history.block_of_last_read, running_block_index_))
     {
       history.several_blocks_read = true;
     }
@@ -298,10 +298,10 @@ namespace warp_emulator
     AccessHistory &history = buffer.access_histories[static_cast<std::size_t>(location.value_index)];
 
     const bool another_thread_wrote_in_this_step =
-        history.step_of_last_write == current_step_ && history.thread_of_last_write != running_thread_index_;
+        history.step_of_last_write == current_step_ && std::cmp_not_equal(history.thread_of_last_write, running_thread_index_);
     const bool another_thread_read_in_this_step =
         history.step_of_last_read == current_step_ &&
-        (history.first_reading_thread_in_step != running_thread_index_ || history.several_threads_read_in_step);
+        (std::cmp_not_equal(history.first_reading_thread_in_step, running_thread_index_) || history.several_threads_read_in_step);
     if (another_thread_wrote_in_this_step)
     {
       findings_.record_issue("data_race/" + buffer.name, [&]
@@ -322,10 +322,10 @@ namespace warp_emulator
                                       description_of_current_step_start_; });
     }
     const bool another_block_wrote =
-        history.block_of_last_write != AccessHistory::no_block && history.block_of_last_write != running_block_index_;
+        history.block_of_last_write != AccessHistory::no_block && std::cmp_not_equal(history.block_of_last_write, running_block_index_);
     const bool another_block_read =
         history.several_blocks_read ||
-        (history.block_of_last_read != AccessHistory::no_block && history.block_of_last_read != running_block_index_);
+        (history.block_of_last_read != AccessHistory::no_block && std::cmp_not_equal(history.block_of_last_read, running_block_index_));
     if (another_block_wrote || another_block_read)
     {
       findings_.record_issue("cross_block_conflict/" + buffer.name, [&]

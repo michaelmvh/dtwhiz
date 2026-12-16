@@ -35,8 +35,8 @@ namespace warp_emulator
       record(notes_, identifier, describe_first_example);
     }
 
-    const std::map<std::string, Finding> &issues() const { return issues_; }
-    const std::map<std::string, Finding> &notes() const { return notes_; }
+    [[nodiscard]] const std::map<std::string, Finding> &issues() const { return issues_; }
+    [[nodiscard]] const std::map<std::string, Finding> &notes() const { return notes_; }
 
   private:
     template <typename DescribeFirstExample>

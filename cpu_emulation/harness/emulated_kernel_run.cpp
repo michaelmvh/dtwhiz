@@ -1,8 +1,7 @@
 #include "emulated_kernel_run.hpp"
 
-#include <cstring>
-
 #include "emulator/memory_checker.hpp"
+#include "harness/float_bits.hpp"
 
 // Host code shared with the GPU driver (src/include).
 #include "reference_rearrangement.hpp"
@@ -13,7 +12,7 @@ using warp_emulator::TrackedFloat;
 
 bool KernelOutputValue::operator==(const KernelOutputValue &other) const
 {
-  return is_initialised == other.is_initialised && std::memcmp(&value, &other.value, sizeof(float)) == 0;
+  return is_initialised == other.is_initialised && have_the_same_bits(value, other.value);
 }
 
 namespace
@@ -37,7 +36,7 @@ namespace
     }
 
     Element *data() { return storage_.data() + guard_element_count_; }
-    std::size_t size() const { return element_count_; }
+    [[nodiscard]] std::size_t size() const { return element_count_; }
     Element &operator[](std::size_t index) { return data()[index]; }
 
   private:
@@ -109,7 +108,7 @@ namespace
 
   KernelOutputValue output_value_of(const TrackedFloat &tracked)
   {
-    return KernelOutputValue{tracked.raw_value(), tracked.is_initialised()};
+    return KernelOutputValue{.value = tracked.raw_value(), .is_initialised = tracked.is_initialised()};
   }
 
   std::vector<MatrixCellSeenByKernel> collect_debug_matrix_cells(DeviceBuffer<EmulatedFloat4> &device_cells)
@@ -119,8 +118,7 @@ namespace
     {
       // The order of the kernel's make_float4(cost here, left, top, diagonal).
       const EmulatedFloat4 &device_cell = device_cells[index];
-      cells[index] = MatrixCellSeenByKernel{output_value_of(device_cell.x), output_value_of(device_cell.y),
-                                            output_value_of(device_cell.z), output_value_of(device_cell.w)};
+      cells[index] = MatrixCellSeenByKernel{.cost = output_value_of(device_cell.x), .cost_to_the_left = output_value_of(device_cell.y), .cost_above = output_value_of(device_cell.z), .cost_on_the_diagonal = output_value_of(device_cell.w)};
     }
     return cells;
   }
@@ -204,7 +202,7 @@ KernelRunResult run_kernel_with_plain_floats(const KernelUnderTest &kernel, cons
   result.every_block_ran_to_completion = outcome.every_block_ran_to_completion;
   for (std::size_t read_index = 0; read_index < buffers.distances.size(); read_index++)
   {
-    result.distances.push_back(KernelOutputValue{buffers.distances[read_index], true});
+    result.distances.push_back(KernelOutputValue{.value = buffers.distances[read_index], .is_initialised = true});
   }
   result.debug_matrix_cells = collect_debug_matrix_cells(buffers.debug_matrix_cells);
   return result;

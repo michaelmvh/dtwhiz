@@ -33,8 +33,8 @@ namespace warp_emulator
 
     // For the harness (host side) only: look at the value without it counting as
     // a read by a logical thread.
-    float raw_value() const { return value_; }
-    bool is_initialised() const { return is_initialised_; }
+    [[nodiscard]] float raw_value() const { return value_; }
+    [[nodiscard]] bool is_initialised() const { return is_initialised_; }
     // For the harness only: forget the value, as when a block's shared memory starts out undefined.
     void make_uninitialised();
 
@@ -44,7 +44,7 @@ namespace warp_emulator
       bool is_initialised;
     };
     // A checked read: what a logical thread sees when it loads this value.
-    Observation observe() const;
+    [[nodiscard]] Observation observe() const;
 
   private:
     TrackedFloat(Observation observation) : value_(observation.value), is_initialised_(observation.is_initialised) {}
@@ -74,6 +74,7 @@ namespace warp_emulator
   // lookup when the kernel calls them with TrackedFloat arguments).
   TrackedFloat min(const TrackedFloat &first, const TrackedFloat &second);
   TrackedFloat max(const TrackedFloat &first, const TrackedFloat &second);
+  // NOLINTNEXTLINE(bugprone-reserved-identifier): the name is HIP's, and the kernel calls it.
   TrackedFloat __fmaf_rn(const TrackedFloat &multiplicand, const TrackedFloat &multiplier, const TrackedFloat &addend);
   TrackedFloat sqrtf(const TrackedFloat &operand);
 
@@ -94,10 +95,10 @@ namespace warp_emulator
     TrackedFloat x, y, z, w;
   };
 
-  inline EmulatedFloat4 make_emulated_float4(const TrackedFloat &x, const TrackedFloat &y, const TrackedFloat &z,
-                                             const TrackedFloat &w)
+  inline EmulatedFloat4 make_emulated_float4(const TrackedFloat &x_component, const TrackedFloat &y_component,
+                                             const TrackedFloat &z_component, const TrackedFloat &w_component)
   {
-    return EmulatedFloat4{x, y, z, w};
+    return EmulatedFloat4{.x = x_component, .y = y_component, .z = z_component, .w = w_component};
   }
 
 } // namespace warp_emulator

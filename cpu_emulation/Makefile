@@ -50,6 +50,7 @@ include $(repository_root)/src/warning_flags.mk
 # Special case: that list is written for clang. g++ rejects three of the names,
 # so for g++ they are replaced by its own closest equivalents
 # (-Wconditional-uninitialized has none beyond -Wall's -Wmaybe-uninitialized).
+clang_warning_flags := $(WARNING_FLAGS)
 compiler_is_clang := $(shell $(CXX) --version 2>/dev/null | grep -c clang)
 ifeq ($(compiler_is_clang),0)
 WARNING_FLAGS := $(filter-out -Wshadow-all -Wconditional-uninitialized -Wmissing-prototypes,$(WARNING_FLAGS)) \
@@ -213,6 +214,31 @@ $(combined_results): $(all_result_files)
 
 check: $(build_directory)/emulator_self_test.passed $(combined_results) $(results_checker) expected_failures.txt
 	$(results_checker) $(results_checker_options) expected_failures.txt $(combined_results)
+
+# ---------------------------------------------------------------------------
+# Static analysis with the repository's ../.clang-tidy (and harness/.clang-tidy for the tests).
+# ---------------------------------------------------------------------------
+
+# The same pinned version as src/Makefile. On macOS it has to be told where the SDK is:
+#   SDKROOT=$$(xcrun --show-sdk-path) make tidy
+CLANG_TIDY ?= uvx clang-tidy@22.1.8
+tidy_flags := -std=c++20 -I. -I$(kernel_include_directory) -Ifake_hip_include $(clang_warning_flags)
+# Every source file except kernel_under_test.cpp, which needs a shape (below).
+tidy_sources := $(emulator_sources) $(harness_sources) harness/test_kernel_under_test.cpp \
+                harness/check_results_against_expected_failures.cpp harness/emulator_self_test.cpp
+# The kernel is analysed as the emulator compiles it, for one shape that has several
+# reference tiles and query batches (so that all of its #if branches are seen), once
+# per build variant. `make tidy` in ../src analyses it as hipcc compiles it.
+tidy_shape := tiles5_batches2_segment3_batchsize64_reads3
+tidy_shape_flags := -I$(build_directory)/shapes/$(tidy_shape) $(tidy_flags) \
+                    -DSHAPE_NAME='"$(tidy_shape)"' -DVARIANT_NAME='"tidy"' \
+                    -DEXPECTED_WARP_SIZE=64 -DEXPECTED_SEGMENT_SIZE=3 -DEXPECTED_QUERY_BATCH_SIZE=64 \
+                    -DEXPECTED_REF_LEN=960 -DEXPECTED_QUERY_LEN=128 -DEXPECTED_NUM_READS=3
+
+.PHONY: tidy
+tidy: $(build_directory)/shapes/$(tidy_shape)/data_dims.hpp
+	$(CLANG_TIDY) --quiet $(tidy_sources) -- $(tidy_flags)
+	$(foreach variant,$(all_variants),$(CLANG_TIDY) --quiet harness/kernel_under_test.cpp -- $(tidy_shape_flags) $(variant_flags_$(variant)) &&) true
 
 clean:
 	rm -rf build

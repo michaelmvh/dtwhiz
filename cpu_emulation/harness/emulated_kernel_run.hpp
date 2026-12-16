@@ -45,7 +45,7 @@ struct KernelRunResult
   std::map<std::string, warp_emulator::Finding> issues; // empty for plain-float runs
   std::map<std::string, warp_emulator::Finding> notes;
 
-  bool has_same_outputs_as(const KernelRunResult &other) const
+  [[nodiscard]] bool has_same_outputs_as(const KernelRunResult &other) const
   {
     return distances == other.distances && debug_matrix_cells == other.debug_matrix_cells;
   }

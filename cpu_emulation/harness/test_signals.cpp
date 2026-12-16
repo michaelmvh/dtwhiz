@@ -14,10 +14,10 @@ namespace
 
     std::uint64_t next()
     {
-      state_ += 0x9E3779B97F4A7C15ull;
+      state_ += std::uint64_t{0x9E3779B97F4A7C15};
       std::uint64_t mixed = state_;
-      mixed = (mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9ull;
-      mixed = (mixed ^ (mixed >> 27)) * 0x94D049BB133111EBull;
+      mixed = (mixed ^ (mixed >> 30)) * std::uint64_t{0xBF58476D1CE4E5B9};
+      mixed = (mixed ^ (mixed >> 27)) * std::uint64_t{0x94D049BB133111EB};
       return mixed ^ (mixed >> 31);
     }
 
@@ -40,6 +40,7 @@ namespace
   {
     TestSignals signals;
     signals.name = name;
+    signals.reference.reserve(static_cast<std::size_t>(reference_length));
     for (int reference_index = 0; reference_index < reference_length; reference_index++)
     {
       signals.reference.push_back(next_value());
@@ -47,6 +48,7 @@ namespace
     for (int read_index = 0; read_index < read_count; read_index++)
     {
       std::vector<float> query;
+      query.reserve(static_cast<std::size_t>(query_length));
       for (int query_index = 0; query_index < query_length; query_index++)
       {
         query.push_back(next_value());
@@ -60,6 +62,7 @@ namespace
   {
     TestSignals signals;
     signals.name = name;
+    signals.reference.reserve(static_cast<std::size_t>(reference_length));
     signals.reference.assign(static_cast<std::size_t>(reference_length), 1.0f);
     signals.queries.assign(static_cast<std::size_t>(read_count),
                            std::vector<float>(static_cast<std::size_t>(query_length), 1.0f));
@@ -71,7 +74,7 @@ namespace
 std::vector<TestSignals> make_all_test_signals(int reference_length, int query_length, int read_count)
 {
   // The seed depends on the lengths so that different shapes see different data.
-  const std::uint64_t seed = 20261216ull + 1000003ull * static_cast<std::uint64_t>(reference_length) +
+  const std::uint64_t seed = std::uint64_t{20261216} + std::uint64_t{1000003} * static_cast<std::uint64_t>(reference_length) +
                              static_cast<std::uint64_t>(query_length);
   ReproducibleRandomNumbers float_numbers(seed);
   ReproducibleRandomNumbers binary_numbers(seed + 1);

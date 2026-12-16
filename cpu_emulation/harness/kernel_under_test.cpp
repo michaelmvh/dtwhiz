@@ -48,7 +48,7 @@ static_assert(referenceHoldsAtLeastOneTile(REF_LEN, SEGMENT_SIZE, WARP_SIZE) &&
 // launches the kernel with HIP's `<<< >>>` syntax.
 namespace FullDTW
 {
-#include "DTW.cpp"
+#include "DTW.cpp" // NOLINT(bugprone-suspicious-include): on purpose, as DTW.hpp does
 } // namespace FullDTW
 
 #include "harness/kernel_under_test.hpp"
@@ -96,19 +96,19 @@ namespace
 } // namespace
 
 const KernelUnderTest kernel_under_test = {
-    SHAPE_NAME,
-    VARIANT_NAME,
-    WARP_SIZE,
-    QUERY_BATCH_SIZE,
-    SEGMENT_SIZE,
-    REF_LEN,
-    QUERY_LEN,
-    NUM_READS,
-    REF_TILE_SIZE,
-    REF_BATCH,
-    QUERY_BATCH,
-    built_with_no_ref_del,
-    built_with_hip_debug,
-    &call_kernel_with_tracked_values,
-    &call_kernel_with_plain_floats,
+    .shape_name = SHAPE_NAME,
+    .variant_name = VARIANT_NAME,
+    .warp_size = WARP_SIZE,
+    .query_batch_size = QUERY_BATCH_SIZE,
+    .segment_size = SEGMENT_SIZE,
+    .reference_length = REF_LEN,
+    .query_length = QUERY_LEN,
+    .read_count = NUM_READS,
+    .reference_tile_size = REF_TILE_SIZE,
+    .reference_tile_count = REF_BATCH,
+    .query_batch_count = QUERY_BATCH,
+    .forbids_reference_deletion = built_with_no_ref_del,
+    .records_debug_matrix = built_with_hip_debug,
+    .call_with_tracked_values = &call_kernel_with_tracked_values,
+    .call_with_plain_floats = &call_kernel_with_plain_floats,
 };

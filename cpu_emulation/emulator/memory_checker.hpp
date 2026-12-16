@@ -82,7 +82,7 @@ namespace warp_emulator
     void clear_running_thread();
     void begin_next_step(const std::string &description_of_where_the_step_starts);
     // Makes every `__shared__` array undefined again, as it is when a block starts on a GPU.
-    void reset_shared_memory_for_new_block();
+    static void reset_shared_memory_for_new_block();
 
     // Called by TrackedFloat. Return false if the access is out of bounds and must not happen.
     bool permit_read(const TrackedFloat *address);
@@ -90,7 +90,7 @@ namespace warp_emulator
     void note_uninitialised_comparison();
 
     FindingLog &findings() { return findings_; }
-    const FindingLog &findings() const { return findings_; }
+    [[nodiscard]] const FindingLog &findings() const { return findings_; }
 
   private:
     struct Location
@@ -100,8 +100,8 @@ namespace warp_emulator
       bool is_in_bounds = false;
     };
     Location locate(const TrackedFloat *address);
-    std::string describe(const Location &location) const;
-    std::string describe_running_thread() const;
+    [[nodiscard]] static std::string describe(const Location &location);
+    [[nodiscard]] std::string describe_running_thread() const;
     void record_out_of_bounds(const char *read_or_write, const Location &location);
 
     // Every watched buffer (device buffers and `__shared__` arrays) together

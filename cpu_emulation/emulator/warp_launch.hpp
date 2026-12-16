@@ -24,7 +24,7 @@ namespace warp_emulator
   // launch) get to run within each step.
   struct Schedule
   {
-    enum class Order
+    enum class Order : std::uint8_t
     {
       ascending_thread_index,
       descending_thread_index,
@@ -33,13 +33,16 @@ namespace warp_emulator
     Order order = Order::ascending_thread_index;
     std::uint64_t random_seed = 0; // only used by seeded_random
 
-    std::string name() const;
+    [[nodiscard]] std::string name() const;
   };
+
+  // The warp size of the AMD GPUs the kernel is written for (WARP_SIZE in the kernel's headers).
+  constexpr int warp_size_of_amd_gpus = 64;
 
   struct WarpLaunchSettings
   {
-    int warp_size = 64;  // threads per block; every block is exactly one warp
-    int block_count = 1; // the launch's grid size
+    int warp_size = warp_size_of_amd_gpus; // threads per block; every block is exactly one warp
+    int block_count = 1;                   // the launch's grid size
     Schedule schedule;
   };
 
@@ -64,7 +67,7 @@ namespace warp_emulator
     std::uint32_t x = 0, y = 0, z = 0;
   };
 
-  enum class ShuffleDirection
+  enum class ShuffleDirection : std::uint8_t
   {
     up,   // thread t receives the value of thread t - lane_delta
     down, // thread t receives the value of thread t + lane_delta
@@ -82,7 +85,7 @@ namespace warp_emulator
     const std::type_info *value_type;
     const void *offered_value; // what this thread passed in
     void *received_value;      // where this thread's result goes; preset to its own value
-    void (*copy_value)(const void *from, void *to);
+    void (*copy_value)(const void *source, void *destination);
     bool offered_value_is_initialised;
   };
 
@@ -95,7 +98,7 @@ namespace warp_emulator
 
   inline bool value_is_initialised(const TrackedFloat &value) { return value.is_initialised(); }
   template <typename Value>
-  bool value_is_initialised(const Value &) { return true; } // plain types carry no such knowledge
+  bool value_is_initialised(const Value & /*value*/) { return true; } // plain types carry no such knowledge
 
   template <typename Value>
   Value exchange_through_shuffle(ShuffleDirection direction, const Value &offered_value, unsigned lane_delta, int width,
@@ -111,8 +114,8 @@ namespace warp_emulator
                                    &typeid(Value),
                                    &offered_value,
                                    &received_value,
-                                   [](const void *from, void *to)
-                                   { *static_cast<Value *>(to) = *static_cast<const Value *>(from); },
+                                   [](const void *source, void *destination)
+                                   { *static_cast<Value *>(destination) = *static_cast<const Value *>(source); },
                                    value_is_initialised(offered_value)};
     synchronise_at_shuffle(pending_shuffle);
     return received_value;

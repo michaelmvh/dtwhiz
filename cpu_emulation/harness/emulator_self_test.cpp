@@ -5,7 +5,8 @@
 // for the real kernel can be believed.
 #include <cmath>
 #include <cstdint>
-#include <cstring>
+#include <array>
+#include <exception>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -16,6 +17,7 @@
 #include "emulator/memory_checker.hpp"
 #include "emulator/warp_launch.hpp"
 #include "harness/emulated_kernel_run.hpp"
+#include "harness/float_bits.hpp"
 #include "harness/reference_dtw.hpp"
 #include "harness/test_signals.hpp"
 
@@ -39,11 +41,11 @@ namespace
     }
   }
 
-  // Exact equality of two floats, bit for bit. (Written out because `==` on
-  // floats is rejected by -Wfloat-equal, and exact is what these tests mean.)
+  // Exact equality of two floats, bit for bit. (`==` on floats is rejected by
+  // -Wfloat-equal, and exact is what these tests mean.)
   bool is_exactly(float actual, float expected)
   {
-    return std::memcmp(&actual, &expected, sizeof(float)) == 0;
+    return have_the_same_bits(actual, expected);
   }
 
   // Returns its argument in a way the compiler cannot see through, so that it
@@ -54,11 +56,11 @@ namespace
     return hidden_value;
   }
 
-  const std::vector<Schedule> all_schedules = {
-      {Schedule::Order::ascending_thread_index, 0},
-      {Schedule::Order::descending_thread_index, 0},
-      {Schedule::Order::seeded_random, 1},
-  };
+  constexpr std::array<Schedule, 3> all_schedules = {{
+      {.order = Schedule::Order::ascending_thread_index, .random_seed = 0},
+      {.order = Schedule::Order::descending_thread_index, .random_seed = 0},
+      {.order = Schedule::Order::seeded_random, .random_seed = 1},
+  }};
 
   WarpLaunchSettings settings_for(const Schedule &schedule, int block_count = 1)
   {
@@ -71,7 +73,7 @@ namespace
 
   bool has_issue(const MemoryChecker &checker, const std::string &issue_id)
   {
-    return checker.findings().issues().count(issue_id) > 0;
+    return checker.findings().issues().contains(issue_id);
   }
 
   // A TrackedFloat buffer of `value_count` values with 8 guard values on each
@@ -94,19 +96,20 @@ namespace
     std::cout << "shuffles move values as on the GPU" << std::endl;
     for (const Schedule &schedule : all_schedules)
     {
-      std::vector<float> received_from_three_below(64), received_from_three_above(64);
+      std::vector<float> received_from_three_below(64);
+      std::vector<float> received_from_three_above(64);
       MemoryChecker checker;
       const WarpLaunchOutcome outcome = warp_emulator::launch_emulated_kernel(settings_for(schedule), checker, [&]
                                                                               {
-      const float own_value = static_cast<float>(threadIdx.x);
+      const auto own_value = static_cast<float>(threadIdx.x);
       received_from_three_below[threadIdx.x] = __shfl_up(own_value, 3);
       received_from_three_above[threadIdx.x] = __shfl_down(own_value, 3); });
       expect(outcome.every_block_ran_to_completion && outcome.shuffle_count == 2, "two shuffles and a normal end");
       for (int thread = 0; thread < 64; thread++)
       {
         // Threads with no source thread keep their own value.
-        const float expected_from_below = static_cast<float>(thread < 3 ? thread : thread - 3);
-        const float expected_from_above = static_cast<float>(thread > 60 ? thread : thread + 3);
+        const auto expected_from_below = static_cast<float>(thread < 3 ? thread : thread - 3);
+        const auto expected_from_above = static_cast<float>(thread > 60 ? thread : thread + 3);
         expect(is_exactly(received_from_three_below[static_cast<std::size_t>(thread)], expected_from_below),
                "__shfl_up(v, 3) to give thread " + std::to_string(thread) + " the value of thread t-3 (" +
                    schedule.name() + ")");
@@ -124,15 +127,13 @@ namespace
       MemoryChecker checker;
       const WarpLaunchOutcome outcome = warp_emulator::launch_emulated_kernel(settings_for(all_schedules[0]), checker, []
                                                                               {
-      float value = 1.0f;
-      if (threadIdx.x % 2 == 0)
-      {
-        value = __shfl_up(value, 1);
-      }
-      else
-      {
-        value = __shfl_up(value, 1); // the same call, but on another line
-      } });
+                                                                                if (threadIdx.x % 2 == 0)
+                                                                                {
+                                                                                  (void)__shfl_up(1.0f, 1);
+                                                                                  return;
+                                                                                }
+                                                                                (void)__shfl_up(1.0f, 1); // the same call, but on another line
+                                                                              });
       expect(!outcome.every_block_ran_to_completion && has_issue(checker, "shuffle_mismatch"),
              "a shuffle_mismatch when even and odd threads shuffle on different lines");
     }
@@ -293,7 +294,8 @@ namespace
       expect(orderly_checker.findings().issues().empty() && is_exactly(seen, 7.0f),
              "no issue, and the new value, when a shuffle separates write and read (" + schedule.name() + ")");
     }
-    MemoryChecker ascending_checker, descending_checker;
+    MemoryChecker ascending_checker;
+    MemoryChecker descending_checker;
     expect(is_exactly(run_read_and_write_of_one_value(all_schedules[0], false, ascending_checker), 1.0f),
            "thread 0 to read the old value when it runs first (ascending)");
     expect(is_exactly(run_read_and_write_of_one_value(all_schedules[1], false, descending_checker), 7.0f),
@@ -363,16 +365,17 @@ namespace
     std::cout << "schedules run the threads one at a time in the promised, reproducible order" << std::endl;
     const std::vector<int> ascending = record_thread_order(all_schedules[0]);
     const std::vector<int> descending = record_thread_order(all_schedules[1]);
-    bool orders_are_as_promised = ascending.size() == 3 * 64 && descending.size() == 3 * 64;
+    bool orders_are_as_promised = ascending.size() == std::size_t{3} * 64 && descending.size() == std::size_t{3} * 64;
     for (std::size_t position = 0; orders_are_as_promised && position < ascending.size(); position++)
     {
-      orders_are_as_promised = ascending[position] == static_cast<int>(position % 64) &&
-                               descending[position] == 63 - static_cast<int>(position % 64);
+      const int thread_expected_at_this_position = static_cast<int>(position % 64);
+      orders_are_as_promised = ascending[position] == thread_expected_at_this_position &&
+                               descending[position] == 63 - thread_expected_at_this_position;
     }
     expect(orders_are_as_promised, "ascending and descending schedules to run threads 0..63 and 63..0 in every step");
 
-    const Schedule seed_five{Schedule::Order::seeded_random, 5};
-    const Schedule seed_six{Schedule::Order::seeded_random, 6};
+    const Schedule seed_five{.order = Schedule::Order::seeded_random, .random_seed = 5};
+    const Schedule seed_six{.order = Schedule::Order::seeded_random, .random_seed = 6};
     const std::vector<int> random_order = record_thread_order(seed_five);
     expect(random_order == record_thread_order(seed_five), "the same seed to give the same order");
     expect(random_order != record_thread_order(seed_six), "another seed to give another order");
@@ -392,23 +395,30 @@ namespace
   {
     std::cout << "TrackedFloat arithmetic is bit-for-bit float arithmetic" << std::endl;
     const auto same_bits = [](const TrackedFloat &tracked, float plain)
-    { const float tracked_value = tracked.raw_value(); return std::memcmp(&tracked_value, &plain, sizeof(float)) == 0; };
+    { return have_the_same_bits(tracked.raw_value(), plain); };
     std::uint64_t state = 12345;
     const auto next_float = [&state]
     {
-      state = state * 6364136223846793005ull + 1442695040888963407ull;
+      state = state * std::uint64_t{6364136223846793005} + std::uint64_t{1442695040888963407};
       return static_cast<float>(static_cast<double>(state >> 11) / 9007199254740992.0 * 20.0 - 10.0);
     };
     bool all_equal = true;
     for (int repetition = 0; repetition < 10000; repetition++)
     {
-      const float a = next_float(), b = next_float(), c = next_float();
-      const TrackedFloat tracked_a = a, tracked_b = b, tracked_c = c;
-      all_equal = all_equal && same_bits(tracked_a + tracked_b, a + b) && same_bits(tracked_a - tracked_b, a - b) &&
-                  same_bits(tracked_a * tracked_b, a * b) && same_bits(tracked_a / tracked_b, a / b) &&
-                  same_bits(min(tracked_a, tracked_b), min(a, b)) && same_bits(max(tracked_a, tracked_b), max(a, b)) &&
-                  same_bits(__fmaf_rn(tracked_a, tracked_b, tracked_c), __fmaf_rn(a, b, c)) &&
-                  same_bits(__fmaf_rn(tracked_a, tracked_b, tracked_c), std::fmaf(a, b, c));
+      const float plain_a = next_float();
+      const float plain_b = next_float();
+      const float plain_c = next_float();
+      const TrackedFloat tracked_a = plain_a;
+      const TrackedFloat tracked_b = plain_b;
+      const TrackedFloat tracked_c = plain_c;
+      all_equal = all_equal && same_bits(tracked_a + tracked_b, plain_a + plain_b) &&
+                  same_bits(tracked_a - tracked_b, plain_a - plain_b) &&
+                  same_bits(tracked_a * tracked_b, plain_a * plain_b) &&
+                  same_bits(tracked_a / tracked_b, plain_a / plain_b) &&
+                  same_bits(min(tracked_a, tracked_b), min(plain_a, plain_b)) &&
+                  same_bits(max(tracked_a, tracked_b), max(plain_a, plain_b)) &&
+                  same_bits(__fmaf_rn(tracked_a, tracked_b, tracked_c), __fmaf_rn(plain_a, plain_b, plain_c)) &&
+                  same_bits(__fmaf_rn(tracked_a, tracked_b, tracked_c), std::fmaf(plain_a, plain_b, plain_c));
     }
     expect(all_equal, "identical bits from TrackedFloat and float operations");
     const float infinity = std::numeric_limits<float>::infinity();
@@ -457,7 +467,8 @@ namespace
 
 } // namespace
 
-int main()
+// Returns the number of expectations that were not met.
+static int run_all_self_tests()
 {
   test_shuffles_move_values_as_on_the_gpu();
   test_threads_at_different_shuffles_stop_the_block();
@@ -470,10 +481,24 @@ int main()
   test_schedules_are_deterministic();
   test_tracked_arithmetic_is_float_arithmetic();
   test_reference_dtw_on_cases_worked_out_by_hand();
+  return failed_expectation_count;
+}
 
-  if (failed_expectation_count > 0)
+int main()
+{
+  int unmet_expectation_count = 0;
+  try
   {
-    std::cout << "\nFAILED: " << failed_expectation_count << " expectation(s) not met\n";
+    unmet_expectation_count = run_all_self_tests();
+  }
+  catch (const std::exception &error)
+  {
+    std::cout << "\nFAILED: a test stopped with an error: " << error.what() << "\n";
+    return 1;
+  }
+  if (unmet_expectation_count > 0)
+  {
+    std::cout << "\nFAILED: " << unmet_expectation_count << " expectation(s) not met\n";
     return 1;
   }
   std::cout << "\nPASSED: the emulator behaves as documented\n";

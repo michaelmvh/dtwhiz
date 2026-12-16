@@ -6,6 +6,7 @@
 
 #include "../include/batch_plan.hpp"
 #include "../include/command_line.hpp"
+#include "../include/data_dimension_checks.hpp"
 #include "../include/read_from_binary.hpp"
 #include "../include/read_from_txt.hpp"
 #include "../include/reference_rearrangement.hpp"
@@ -204,6 +205,61 @@ namespace
     // The exit codes are part of the interface that the test harness relies on.
     static_assert(exit_code_for_unusable_input == 1);
     static_assert(exit_code_for_wrong_command_line == 2);
+  }
+
+  // ~~~ Data dimension checks ~~~
+
+  void testDataDimensionChecks()
+  {
+    // The shapes that CI builds: (segment size, reference length, query length, query batch size).
+    struct ValidShape
+    {
+      long long segment_size;
+      long long reference_length;
+      long long query_length;
+      long long query_batch_size;
+    };
+    const std::vector<ValidShape> valid_shapes = {
+        {.segment_size = 1, .reference_length = 64, .query_length = 64, .query_batch_size = 64},
+        {.segment_size = 1, .reference_length = 192, .query_length = 128, .query_batch_size = 64},
+        {.segment_size = 2, .reference_length = 128, .query_length = 128, .query_batch_size = 64},
+        {.segment_size = 2, .reference_length = 384, .query_length = 64, .query_batch_size = 64},
+        {.segment_size = 3, .reference_length = 384, .query_length = 256, .query_batch_size = 128},
+        {.segment_size = 4, .reference_length = 512, .query_length = 128, .query_batch_size = 128},
+    };
+    for (const ValidShape &shape : valid_shapes)
+    {
+      CHECK(queryBatchSizeIsNoLargerThanQueryLength(shape.query_length, shape.query_batch_size));
+      CHECK(queryLengthIsWholeNumberOfQueryBatches(shape.query_length, shape.query_batch_size));
+      CHECK(queryBatchSizeIsWholeNumberOfWarps(shape.query_batch_size, 64));
+      CHECK(referenceHoldsAtLeastOneTile(shape.reference_length, shape.segment_size, 64));
+      CHECK(referenceLengthIsWholeNumberOfTiles(shape.reference_length, shape.segment_size, 64));
+    }
+
+    CHECK(!queryBatchSizeIsNoLargerThanQueryLength(64, 128));
+    CHECK(queryBatchSizeIsNoLargerThanQueryLength(128, 128));
+
+    CHECK(!queryLengthIsWholeNumberOfQueryBatches(200, 128));
+    CHECK(!queryLengthIsWholeNumberOfQueryBatches(128, 0));
+
+    // 96 divides 192, so only this check catches a batch size that is not whole warps.
+    CHECK(queryLengthIsWholeNumberOfQueryBatches(192, 96));
+    CHECK(!queryBatchSizeIsWholeNumberOfWarps(96, 64));
+    CHECK(!queryBatchSizeIsWholeNumberOfWarps(32, 64));
+    CHECK(!queryBatchSizeIsWholeNumberOfWarps(0, 64));
+    CHECK(queryBatchSizeIsWholeNumberOfWarps(192, 64));
+
+    // One tile is segment_size * 64 values.
+    CHECK(!referenceHoldsAtLeastOneTile(64, 2, 64));
+    CHECK(referenceHoldsAtLeastOneTile(128, 2, 64));
+    CHECK(!referenceHoldsAtLeastOneTile(128, 0, 64));
+    CHECK(!referenceLengthIsWholeNumberOfTiles(192, 2, 64));
+    CHECK(referenceLengthIsWholeNumberOfTiles(256, 2, 64));
+    CHECK(!referenceLengthIsWholeNumberOfTiles(256, 0, 64));
+
+    // The checks are usable in static_assert, which is how main.cpp uses them.
+    static_assert(queryBatchSizeIsWholeNumberOfWarps(128, 64));
+    static_assert(!queryBatchSizeIsWholeNumberOfWarps(96, 64));
   }
 
   // ~~~ Reference text reader ~~~
@@ -540,6 +596,8 @@ namespace
     testCommandLineWithWrongOptions();
     testCommandLineWithWrongNumberOfFileNames();
     testCommandLineUsageNamesTheProgramAndBothFiles();
+
+    testDataDimensionChecks();
 
     const TemporaryDirectory directory_for_input_files;
     testReferenceTextReader(directory_for_input_files);

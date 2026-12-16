@@ -42,6 +42,7 @@ All rights reserved.
 #include "include/common.hpp"
 #include "include/datatypes.hpp"
 #include "include/data_dims.hpp"
+#include "include/data_dimension_checks.hpp"
 #include "include/DTW.hpp"
 #include "include/hpc_helpers.hpp"
 #include "include/reference_rearrangement.hpp"
@@ -49,6 +50,22 @@ All rights reserved.
 #include "include/read_from_binary.hpp"
 
 using namespace FullDTW;
+
+// A number of important parameters are defined in data_dims.hpp, we sanity check them here.
+// They are all compile-time constants, so a build with impossible dimensions fails
+// (build/build_DTWax_v2.sh reports it) instead of producing a binary that can only refuse to run.
+// The compiler prints the offending values next to the message.
+// MQ: There are other ones I should be checking here, but I haven't teased them apart yet
+static_assert(queryBatchSizeIsNoLargerThanQueryLength(QUERY_LEN, QUERY_BATCH_SIZE),
+              "The QUERY_BATCH_SIZE must be no larger than QUERY_LEN");
+static_assert(queryLengthIsWholeNumberOfQueryBatches(QUERY_LEN, QUERY_BATCH_SIZE),
+              "QUERY_LEN does not divide evenly into batches of QUERY_BATCH_SIZE");
+static_assert(queryBatchSizeIsWholeNumberOfWarps(QUERY_BATCH_SIZE, WARP_SIZE),
+              "QUERY_BATCH_SIZE is not a multiple of WARP_SIZE. The kernel loads query values WARP_SIZE at a time and would read past the end of the query buffer");
+static_assert(referenceHoldsAtLeastOneTile(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
+              "REF_BATCH <= 0: REF_LEN is smaller than one tile of REF_TILE_SIZE = SEGMENT_SIZE * WARP_SIZE values. Check REF_LEN and SEGMENT_SIZE");
+static_assert(referenceLengthIsWholeNumberOfTiles(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
+              "REF_LEN is not divisible by REF_TILE_SIZE = SEGMENT_SIZE * WARP_SIZE. Check REF_LEN, SEGMENT_SIZE, and WARP_SIZE");
 
 hipStream_t stream_var[STREAM_NUM];
 
@@ -68,37 +85,6 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   printf("SEGMENT_SIZE=%0d\n", SEGMENT_SIZE);
   printf("WARP_SIZE=%0d\n", WARP_SIZE);
 #endif
-  // A number of important parameters are defined in data_dims.hpp, we sanity check them here
-  // MQ: There are other ones I should be checking here, but I haven't teased them apart yet
-  if (QUERY_LEN < QUERY_BATCH_SIZE)
-  {
-    fprintf(stderr, "Error: The QUERY_BATCH_SIZE (%d) must be no larger than QUERY_LEN (%d)\n", QUERY_BATCH_SIZE, QUERY_LEN);
-    return 1;
-  }
-
-  if (REF_BATCH <= 0)
-  {
-    fprintf(stderr, "Error: REF_BATCH (%d) <= 0, check REF_LEN (%d) and SEGMENT_SIZE (%d).\n", REF_BATCH, REF_LEN, SEGMENT_SIZE);
-    return 1;
-  }
-
-  if (REF_LEN % REF_TILE_SIZE != 0)
-  {
-    fprintf(stderr, "Error: REF_LEN (%d) is not divisible by REF_TILE_SIZE (%d). Check REF_LEN (%d), SEGMENT_SIZE (%d), and WARP_SIZE (%d).\n",
-            REF_LEN,
-            REF_TILE_SIZE,
-            REF_LEN,
-            SEGMENT_SIZE,
-            WARP_SIZE);
-    return 1;
-  }
-
-  if (QUERY_LEN % QUERY_BATCH_SIZE != 0)
-  {
-    fprintf(stderr, "Error: QUERY_LEN (%d) does not divide evenly into QUERY_BATCH_SIZE (%d)\n", QUERY_LEN, QUERY_BATCH_SIZE);
-    return 1;
-  }
-
   // Storage on host (CPU) and device (GPU)
   value_ht *host_ref;                    // Reference squiggle on CPU
   value_ht *temp_host_ref;               // Reference will be temporarily stored here, prior to memory coalescing

@@ -347,6 +347,9 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   // On the host (CPU):
   ASSERT(hipHostFree(host_query));
   ASSERT(hipHostFree(host_dist));
+#ifdef HIP_DEBUG
+  ASSERT(hipHostFree(host_debug_data));
+#endif
   // On the device (GPU):
   ASSERT(hipFree(device_ref));
   for (int stream_id = 0; stream_id < STREAM_NUM; stream_id++)
@@ -354,6 +357,15 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
     ASSERT(hipFree(device_dist[stream_id]));
     ASSERT(hipFree(device_query[stream_id]));
     ASSERT(hipFree(device_last_row[stream_id]));
+#ifdef HIP_DEBUG
+    // Special case: a stream that never got any reads has no debug buffer
+    if (d_debug_data[stream_id] != nullptr)
+    {
+      ASSERT(hipFree(d_debug_data[stream_id]));
+    }
+#endif
+    // All work on the streams finished at hipDeviceSynchronize above
+    ASSERT(hipStreamDestroy(stream_var[stream_id]));
   }
   TIMERSTOP(free)
   auto end = std::chrono::high_resolution_clock::now();

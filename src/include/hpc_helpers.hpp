@@ -61,13 +61,16 @@ All rights reserved. # SPDX-License-Identifier: LicenseRef-NvidiaProprietary
   std::cout << "# elapsed time (" << #label << "): " << delta##label.count() \
             << "s" << std::endl;
 #else
+// Also destroys the two events that TIMERSTART(label) created.
 #define TIMERSTOP(label)                                                \
   ASSERT(hipSetDevice(0));                                              \
   ASSERT(hipEventRecord(stop##label, 0));                               \
   ASSERT(hipEventSynchronize(stop##label));                             \
   ASSERT(hipEventElapsedTime(&time##label, start##label, stop##label)); \
   std::cout << "TIMING: " << time##label << " ms (" << #label << ")"    \
-            << std::endl;
+            << std::endl;                                               \
+  ASSERT(hipEventDestroy(start##label));                                \
+  ASSERT(hipEventDestroy(stop##label));
 #endif
 
 #ifdef __HIPCC__

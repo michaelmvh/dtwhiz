@@ -219,13 +219,20 @@ void test_shared_array_of_plain_floats_does_not_confuse_the_emulator()
 {
   std::cout << "a __shared__ array of plain floats leaves later TrackedFloat values alone" << std::endl;
   MemoryChecker first_checker;
-  warp_emulator::launch_emulated_kernel(settings_for(all_schedules[0]), first_checker, []
+  float value_seen_by_thread_five = 0.0f;
+  warp_emulator::launch_emulated_kernel(settings_for(all_schedules[0]), first_checker, [&]
                                         {
     __shared__ float shared_plain_values[4];
     if (threadIdx.x == 0)
     {
       shared_plain_values[0] = 1.0f;
+    }
+    (void)__shfl_up(0.0f, 1);
+    if (threadIdx.x == 5)
+    {
+      value_seen_by_thread_five = shared_plain_values[0];
     } });
+  expect(value_seen_by_thread_five == 1.0f, "thread 5 to see what thread 0 wrote to the plain shared array");
 
   // Values created after that launch are ordinary memory, not a shared array:
   // the next launch must not make them uninitialised when its block starts.

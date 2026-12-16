@@ -54,7 +54,7 @@
 //     one __shfl_down across the whole warp (corner_diagonal_for_next_tile).
 //
 // The result is the bottom-right cell of the whole matrix: the last thread's
-// penalty_here[SEGMENT_SIZE - 1] after the last rectangle. It is written to dist[block_id].
+// penalty_here[SEGMENT_SIZE - 1] after the last rectangle. It is written to dist[read_index].
 #ifndef DTW_KERNEL_HPP
 #define DTW_KERNEL_HPP
 
@@ -63,6 +63,7 @@
 #include "common.hpp"
 #include "datatypes.hpp"
 #include "data_dims.hpp"
+#include "device_buffer_layout.hpp"
 
 namespace FullDTW
 {
@@ -97,14 +98,16 @@ namespace FullDTW
 #ifdef HIP_DEBUG
   // HIP_DEBUG builds only. Stores one cell of a read's DTW matrix for the host to write to
   // a file: the cell's cost and the three costs it was computed from, as the float4
-  // (cost, left, above, diagonal). debug_data holds REF_LEN * QUERY_LEN cells per read,
-  // row after row; a row is a query index and a column is a reference index.
+  // (cost, left, above, diagonal). debug_matrix_of_this_read points to this read's
+  // REF_LEN * QUERY_LEN cells, stored row after row; a row is a query index and a column
+  // is a reference index. Neither is ever negative; the cell index is computed in size_t
+  // because a matrix can have more cells than an int can count.
   template <typename val_t>
   __device__ __forceinline__ void
-  record_matrix_cell_for_debugging(float4 *debug_data, int block_id, int row, int column,
+  record_matrix_cell_for_debugging(float4 *debug_matrix_of_this_read, int row, int column,
                                    const val_t &cost, const val_t &cost_left, const val_t &cost_above, const val_t &cost_diagonal)
   {
-    debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(cost, cost_left, cost_above, cost_diagonal);
+    debug_matrix_of_this_read[indexOfMatrixCell(static_cast<std::size_t>(row), static_cast<std::size_t>(column), REF_LEN)] = make_float4(cost, cost_left, cost_above, cost_diagonal);
   }
 #endif
 
@@ -126,7 +129,7 @@ namespace FullDTW
                   val_t (&penalty_temp)[2], [[maybe_unused]] int query_batch
 #ifdef HIP_DEBUG
                   ,
-                  int wave, int thread_id, int block_id, int ref_tile, float4 *debug_data
+                  int wave, int thread_id, int ref_tile, float4 *debug_matrix_of_this_read
 #endif
   )
   {
@@ -145,7 +148,7 @@ namespace FullDTW
     penalty_here[0] = cost_of_matrix_cell(query_val, ref[0], penalty_left,
                                           penalty_here[0], penalty_diag);
 #ifdef HIP_DEBUG
-    record_matrix_cell_for_debugging(debug_data, block_id, row, first_column, penalty_here[0], penalty_left, penalty_top, penalty_diag);
+    record_matrix_cell_for_debugging(debug_matrix_of_this_read, row, first_column, penalty_here[0], penalty_left, penalty_top, penalty_diag);
 #endif
 
 #if ((SEGMENT_SIZE % 2) == 0)
@@ -164,7 +167,7 @@ namespace FullDTW
           cost_of_matrix_cell(query_val, ref[i], penalty_here[i - 1],
                               penalty_here[i], penalty_temp[0]);
 #ifdef HIP_DEBUG
-      record_matrix_cell_for_debugging(debug_data, block_id, row, first_column + i, penalty_here[i], penalty_here[i - 1], penalty_top, penalty_temp[0]);
+      record_matrix_cell_for_debugging(debug_matrix_of_this_read, row, first_column + i, penalty_here[i], penalty_here[i - 1], penalty_top, penalty_temp[0]);
 #endif
 
       penalty_temp[0] = penalty_here[i + 1];
@@ -175,7 +178,7 @@ namespace FullDTW
           cost_of_matrix_cell(query_val, ref[i + 1], penalty_here[i],
                               penalty_here[i + 1], penalty_temp[1]);
 #ifdef HIP_DEBUG
-      record_matrix_cell_for_debugging(debug_data, block_id, row, first_column + i + 1, penalty_here[i + 1], penalty_here[i], penalty_top, penalty_temp[1]);
+      record_matrix_cell_for_debugging(debug_matrix_of_this_read, row, first_column + i + 1, penalty_here[i + 1], penalty_here[i], penalty_top, penalty_temp[1]);
 #endif
     }
 #if ((SEGMENT_SIZE > 1) && ((SEGMENT_SIZE % 2) == 0))
@@ -186,24 +189,34 @@ namespace FullDTW
         cost_of_matrix_cell(query_val, ref[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2],
                             penalty_here[SEGMENT_SIZE - 1], penalty_temp[0]);
 #ifdef HIP_DEBUG
-    record_matrix_cell_for_debugging(debug_data, block_id, row, first_column + SEGMENT_SIZE - 1, penalty_here[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2], penalty_top, penalty_temp[0]);
+    record_matrix_cell_for_debugging(debug_matrix_of_this_read, row, first_column + SEGMENT_SIZE - 1, penalty_here[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2], penalty_top, penalty_temp[0]);
 #endif
 #endif
   }
 
   template <typename val_t>
   __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
-                      // device_last_row is only used when QUERY_BATCH_COUNT > 1
-                      [[maybe_unused]] val_t *device_last_row
+                      val_t *device_last_row
 #ifdef HIP_DEBUG
                       ,
                       float4 *debug_data
 #endif
   )
   {
-    // Indexing variables
-    const int block_id = static_cast<int>(blockIdx.x);
+    // One block per read, and one warp per block.
+    const auto read_index = static_cast<std::size_t>(blockIdx.x);
     const int thread_id = static_cast<int>(threadIdx.x);
+
+    // This read's part of each buffer that holds something for every read. The offsets
+    // are computed once, in size_t (see device_buffer_layout.hpp). All later indices are
+    // relative to these pointers and smaller than QUERY_LEN + WARP_SIZE or REF_LEN, so
+    // they fit an int.
+    const val_t *const query_of_this_read = query + indexOfFirstValueOfRead(read_index, QUERY_LEN);
+    // Not used when there is a single query batch and a single reference tile
+    [[maybe_unused]] val_t *const last_row_of_this_read = device_last_row + indexOfFirstValueOfRead(read_index, REF_LEN);
+#ifdef HIP_DEBUG
+    float4 *const debug_matrix_of_this_read = debug_data + indexOfFirstValueOfRead(read_index, matrixCellCountOfOneRead(REF_LEN, QUERY_LEN));
+#endif
 
     // Penalties
     val_t penalty_temp[2];
@@ -238,7 +251,7 @@ namespace FullDTW
       }
       val_t query_val = INFINITY;
       val_t new_query_val =
-          query[(block_id * QUERY_LEN) + (query_batch * QUERY_BATCH_SIZE) + thread_id];
+          query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + thread_id];
 
 #pragma unroll
       for (int i = 0; i < SEGMENT_SIZE; i++)
@@ -256,7 +269,7 @@ namespace FullDTW
         for (int i = 0; i < SEGMENT_SIZE; i++)
         {
           penalty_here[i] =
-              device_last_row[block_id * REF_LEN + thread_id + i * WARP_SIZE];
+              last_row_of_this_read[thread_id + i * WARP_SIZE];
         }
         penalty_diag = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
 #if REF_TILE_COUNT > 1
@@ -297,7 +310,7 @@ namespace FullDTW
                                  penalty_temp, query_batch
 #ifdef HIP_DEBUG
                                  ,
-                                 wave, thread_id, block_id, 0, debug_data
+                                 wave, thread_id, 0, debug_matrix_of_this_read
 #endif
           );
           penalty_diag = penalty_left;
@@ -314,7 +327,7 @@ namespace FullDTW
         // so we need to load the next set of query values.
         if ((wave & WARP_SIZE_MINUS_ONE) == 0)
         {
-          new_query_val = query[(block_id * QUERY_LEN) + (query_batch * QUERY_BATCH_SIZE) + wave + thread_id];
+          new_query_val = query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + wave + thread_id];
         }
 
         if (thread_id == 0)
@@ -350,7 +363,7 @@ namespace FullDTW
 #if QUERY_BATCH_COUNT > 1
       for (int i = 0; i < SEGMENT_SIZE; i++)
       {
-        device_last_row[block_id * REF_LEN + thread_id + i * WARP_SIZE] =
+        last_row_of_this_read[thread_id + i * WARP_SIZE] =
             penalty_here[i];
       }
 #endif
@@ -374,8 +387,8 @@ namespace FullDTW
           for (int i = 0; i < SEGMENT_SIZE; i++)
           {
             penalty_here[i] =
-                device_last_row[block_id * REF_LEN + ref_tile * REF_TILE_SIZE +
-                                thread_id + i * WARP_SIZE];
+                last_row_of_this_read[ref_tile * REF_TILE_SIZE +
+                                      thread_id + i * WARP_SIZE];
           }
           penalty_diag = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
           // Thread 0's diagonal comes from the previous tile: the corner value that tile
@@ -391,7 +404,7 @@ namespace FullDTW
 
         // Load next WARP_SIZE query values from memory into new_query_val buffer
         query_val = INFINITY;
-        new_query_val = query[(block_id * QUERY_LEN) + (query_batch * QUERY_BATCH_SIZE) + thread_id];
+        new_query_val = query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + thread_id];
 
         // Initialize first thread's chunk
         if (thread_id == 0)
@@ -414,7 +427,7 @@ namespace FullDTW
                 penalty_here, penalty_diag, penalty_temp, query_batch
 #ifdef HIP_DEBUG
                 ,
-                wave, thread_id, block_id, ref_tile, debug_data
+                wave, thread_id, ref_tile, debug_matrix_of_this_read
 #endif
             );
             penalty_diag = penalty_left;
@@ -426,7 +439,7 @@ namespace FullDTW
           // MQ: Also, this goes beyond the length of the query...?
           if ((wave & WARP_SIZE_MINUS_ONE) == 0)
           {
-            new_query_val = query[(block_id * QUERY_LEN) + wave + thread_id + (query_batch * QUERY_BATCH_SIZE)];
+            new_query_val = query_of_this_read[wave + thread_id + (query_batch * QUERY_BATCH_SIZE)];
           }
 
           // Pass next query_value to each thread
@@ -472,8 +485,8 @@ namespace FullDTW
 #if QUERY_BATCH_COUNT > 1
         for (int i = 0; i < SEGMENT_SIZE; i++)
         {
-          device_last_row[block_id * REF_LEN + ref_tile * REF_TILE_SIZE +
-                          thread_id + i * WARP_SIZE] = penalty_here[i];
+          last_row_of_this_read[ref_tile * REF_TILE_SIZE +
+                                thread_id + i * WARP_SIZE] = penalty_here[i];
         }
 #endif
       }
@@ -494,10 +507,10 @@ namespace FullDTW
         for (int i = 0; i < SEGMENT_SIZE; i++)
         {
           penalty_here[i] =
-              // device_last_row[block_id * REF_LEN + REF_LEN - REF_TILE_SIZE +
+              // last_row_of_this_read[REF_LEN - REF_TILE_SIZE +
               //                 thread_id + i * WARP_SIZE];
-              device_last_row[block_id * REF_LEN + (REF_TILE_COUNT - 1) * REF_TILE_SIZE +
-                              thread_id + i * WARP_SIZE];
+              last_row_of_this_read[(REF_TILE_COUNT - 1) * REF_TILE_SIZE +
+                                    thread_id + i * WARP_SIZE];
         }
         penalty_diag = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
         // Thread 0's diagonal comes from the previous tile: the corner value that tile
@@ -511,7 +524,7 @@ namespace FullDTW
       // Load next WARP_SIZE query values from memory into new_query_val buffer
       query_val = INFINITY;
       new_query_val =
-          query[(block_id * QUERY_LEN) + (query_batch * QUERY_BATCH_SIZE) + thread_id];
+          query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + thread_id];
 
       // Initialize first thread's chunk
       if (thread_id == 0)
@@ -537,7 +550,7 @@ namespace FullDTW
               penalty_here, penalty_diag, penalty_temp, query_batch
 #ifdef HIP_DEBUG
               ,
-              wave, thread_id, block_id, (REF_TILE_COUNT - 1), debug_data
+              wave, thread_id, (REF_TILE_COUNT - 1), debug_matrix_of_this_read
 #endif
           );
           // only update penalty_diag if you actually participated in the wave
@@ -549,7 +562,7 @@ namespace FullDTW
         // MQ: Also, this goes beyond the length of the query...?
         if ((wave & WARP_SIZE_MINUS_ONE) == 0)
         {
-          new_query_val = query[(block_id * QUERY_LEN) + wave + thread_id + (query_batch * QUERY_BATCH_SIZE)];
+          new_query_val = query_of_this_read[wave + thread_id + (query_batch * QUERY_BATCH_SIZE)];
         }
 
         // Pass next query_value to each thread
@@ -579,13 +592,13 @@ namespace FullDTW
 #if QUERY_BATCH_COUNT > 1
       for (int i = 0; i < SEGMENT_SIZE; i++)
       {
-        device_last_row[block_id * REF_LEN + REF_LEN - REF_TILE_SIZE + thread_id +
-                        i * WARP_SIZE] = penalty_here[i];
+        last_row_of_this_read[REF_LEN - REF_TILE_SIZE + thread_id +
+                              i * WARP_SIZE] = penalty_here[i];
       }
 
       // for (int i = 0; i < SEGMENT_SIZE; i++)
       // {
-      //   device_last_row[block_id * REF_LEN + (REF_TILE_COUNT - 1) * REF_TILE_SIZE +
+      //   last_row_of_this_read[(REF_TILE_COUNT - 1) * REF_TILE_SIZE +
       //                   thread_id + i * WARP_SIZE] = penalty_here[i];
       // }
 #endif
@@ -597,7 +610,7 @@ namespace FullDTW
     // The result: the bottom-right cell of the whole matrix. This is the only access to dist.
     if (thread_id == WARP_SIZE_MINUS_ONE)
     {
-      dist[block_id] = penalty_here[SEGMENT_SIZE - 1];
+      dist[read_index] = penalty_here[SEGMENT_SIZE - 1];
     }
   }
 

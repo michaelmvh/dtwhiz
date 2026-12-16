@@ -7,6 +7,7 @@
 #include "../include/batch_plan.hpp"
 #include "../include/command_line.hpp"
 #include "../include/data_dimension_checks.hpp"
+#include "../include/device_buffer_layout.hpp"
 #include "../include/read_from_binary.hpp"
 #include "../include/read_from_txt.hpp"
 #include "../include/reference_rearrangement.hpp"
@@ -261,6 +262,42 @@ namespace
     // The checks are usable in static_assert, which is how main.cpp uses them.
     static_assert(queryBatchSizeIsWholeNumberOfWarps(128, 64));
     static_assert(!queryBatchSizeIsWholeNumberOfWarps(96, 64));
+  }
+
+  // ~~~ Device buffer layout ~~~
+
+  void testDeviceBufferOffsetsBeyondTheRangeOfInt()
+  {
+    constexpr std::size_t largest_int = 2147483647;
+
+    // The case that was wrong when the kernel computed this in int: a 2048 x 4096 debug
+    // matrix has 2^23 cells, so read 256 starts at cell 2^31, one past the largest int.
+    constexpr std::size_t cells_of_one_read = matrixCellCountOfOneRead(2048, 4096);
+    CHECK(cells_of_one_read == 8388608);
+    CHECK(indexOfFirstValueOfRead(255, cells_of_one_read) == 2139095040);
+    CHECK(indexOfFirstValueOfRead(255, cells_of_one_read) <= largest_int);
+    CHECK(indexOfFirstValueOfRead(256, cells_of_one_read) == 2147483648);
+    CHECK(indexOfFirstValueOfRead(256, cells_of_one_read) > largest_int);
+    // The last read of a full launch (BLOCK_NUM = 1024 reads), and its last cell.
+    CHECK(indexOfFirstValueOfRead(1023, cells_of_one_read) == 8581545984);
+    CHECK(indexOfFirstValueOfRead(1023, cells_of_one_read) + indexOfMatrixCell(4095, 2047, 2048) == 8589934591);
+
+    // A matrix that alone has more cells than an int can count.
+    CHECK(matrixCellCountOfOneRead(100000, 100000) == 10000000000);
+    CHECK(indexOfMatrixCell(99999, 99999, 100000) == 9999999999);
+
+    // Queries and saved last rows: one read's values are counted by an int macro, but
+    // the offset of a late read in a long launch is not.
+    CHECK(indexOfFirstValueOfRead(1023, 4000000) == 4092000000);
+    CHECK(indexOfFirstValueOfRead(0, 4000000) == 0);
+    CHECK(indexOfFirstValueOfRead(3, 320) == 960);
+
+    // Small cases, by hand: row 2, column 5 of a matrix with 10 columns.
+    CHECK(indexOfMatrixCell(0, 0, 10) == 0);
+    CHECK(indexOfMatrixCell(2, 5, 10) == 25);
+
+    // Usable in constant expressions, which is also what lets device code call them.
+    static_assert(indexOfFirstValueOfRead(256, matrixCellCountOfOneRead(2048, 4096)) == 2147483648);
   }
 
   // ~~~ Reference text reader ~~~
@@ -628,6 +665,8 @@ namespace
     testCommandLineUsageNamesTheProgramAndBothFiles();
 
     testDataDimensionChecks();
+
+    testDeviceBufferOffsetsBeyondTheRangeOfInt();
 
     const TemporaryDirectory directory_for_input_files;
     testReferenceTextReader(directory_for_input_files);

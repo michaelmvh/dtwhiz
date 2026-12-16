@@ -238,6 +238,14 @@ namespace
       CHECK(referenceLengthIsWholeNumberOfTiles(shape.reference_length, shape.segment_size, 64));
     }
 
+    CHECK(warpSizeIsPowerOfTwo(64));
+    CHECK(warpSizeIsPowerOfTwo(32));
+    CHECK(warpSizeIsPowerOfTwo(1));
+    CHECK(!warpSizeIsPowerOfTwo(48));
+    CHECK(!warpSizeIsPowerOfTwo(63));
+    CHECK(!warpSizeIsPowerOfTwo(0));
+    CHECK(!warpSizeIsPowerOfTwo(-64));
+
     CHECK(!queryBatchSizeIsNoLargerThanQueryLength(64, 128));
     CHECK(queryBatchSizeIsNoLargerThanQueryLength(128, 128));
 

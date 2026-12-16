@@ -55,7 +55,13 @@ using namespace FullDTW;
 // They are all compile-time constants, so a build with impossible dimensions fails
 // (build/build_DTWax_v2.sh reports it) instead of producing a binary that can only refuse to run.
 // The compiler prints the offending values next to the message.
-// MQ: There are other ones I should be checking here, but I haven't teased them apart yet
+// These are all the constraints that the kernel (dtw_kernel.hpp) puts on the dimensions;
+// the comment on each function in data_dimension_checks.hpp says which code needs it.
+// Two more things the kernel needs cannot be checked at compile time: WARP_SIZE must be
+// the warp size of the device the program runs on, and, when the reference has more
+// than one tile, a block needs QUERY_BATCH_SIZE floats of shared memory.
+static_assert(warpSizeIsPowerOfTwo(WARP_SIZE),
+              "WARP_SIZE is not a power of two. The kernel finds every WARP_SIZE-th wave with a bit mask");
 static_assert(queryBatchSizeIsNoLargerThanQueryLength(QUERY_LEN, QUERY_BATCH_SIZE),
               "The QUERY_BATCH_SIZE must be no larger than QUERY_LEN");
 static_assert(queryLengthIsWholeNumberOfQueryBatches(QUERY_LEN, QUERY_BATCH_SIZE),

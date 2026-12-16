@@ -68,9 +68,12 @@
 
 namespace FullDTW
 {
+  // Two properties of the data dimensions that the code below relies on directly.
+  // (main.cpp checks these and the other dimensions with messages for the user.)
+  // "Every WARP_SIZE-th wave" is found with the bit mask WARP_SIZE_MINUS_ONE:
+  static_assert(warpSizeIsPowerOfTwo(WARP_SIZE), "WARP_SIZE must be a power of two");
   // The kernel loads query values, and stores the last column of a tile, WARP_SIZE rows
-  // at a time, and has no code for a query batch that ends in a partial group.
-  // (main.cpp checks this and the other data dimensions with messages for the user.)
+  // at a time, and has no code for a query batch that ends in a partial group:
   static_assert(queryBatchSizeIsWholeNumberOfWarps(QUERY_BATCH_SIZE, WARP_SIZE),
                 "QUERY_BATCH_SIZE must be a multiple of WARP_SIZE");
 

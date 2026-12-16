@@ -59,10 +59,10 @@ namespace
   void call_kernel_with_plain_floats(float *ref, float *query, float *dist, int num_entries, float *device_last_row,
                                      [[maybe_unused]] warp_emulator::EmulatedFloat4 *debug_data)
   {
-    FullDTW::DTW<idxt, value_ht>(ref, query, dist, num_entries, device_last_row
+    FullDTW::DTW<idxt, value_t>(ref, query, dist, num_entries, device_last_row
 #ifdef HIP_DEBUG
-                                 ,
-                                 debug_data
+                                ,
+                                debug_data
 #endif
     );
   }

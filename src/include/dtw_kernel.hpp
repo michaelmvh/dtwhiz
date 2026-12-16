@@ -39,6 +39,20 @@ namespace FullDTW
     return __fmaf_rn(squared_difference, 1.0f, cheapest_predecessor);
   }
 
+#ifdef HIP_DEBUG
+  // HIP_DEBUG builds only. Stores one cell of a read's DTW matrix for the host to write to
+  // a file: the cell's cost and the three costs it was computed from, as the float4
+  // (cost, left, above, diagonal). debug_data holds REF_LEN * QUERY_LEN cells per read,
+  // row after row; a row is a query index and a column is a reference index.
+  template <typename val_t>
+  __device__ __forceinline__ void
+  record_matrix_cell_for_debugging(float4 *debug_data, int block_id, int row, int column,
+                                   const val_t &cost, const val_t &cost_left, const val_t &cost_above, const val_t &cost_diagonal)
+  {
+    debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(cost, cost_left, cost_above, cost_diagonal);
+  }
+#endif
+
   // Compute SEGMENT_SIZE cells of the DTW matrix
   // Computes a SEGMENT_SIZE portion of a row, for which the query value is query_val
   // and the reference values are ref[]. To compute this, it is given
@@ -63,19 +77,20 @@ namespace FullDTW
   {
     penalty_temp[0] = penalty_here[0];
 
-// The very first cell in this segment uses penalty_left and penalty_diag, and then the first value
-// of penalty_here (representing the penalty of the cell directly above this one)
 #ifdef HIP_DEBUG
-    int column = ref_batch * REF_TILE_SIZE + thread_id * SEGMENT_SIZE;
-    int row = query_batch * QUERY_BATCH_SIZE + wave - thread_id - 1;
+    // Where this segment lies in the read's matrix: the row (query index) this thread
+    // computes on this wave, and the column (reference index) of its first cell.
+    const int row = query_batch * QUERY_BATCH_SIZE + wave - thread_id - 1;
+    const int first_column = ref_batch * REF_TILE_SIZE + thread_id * SEGMENT_SIZE;
+    // The cost of the cell above the one being computed, saved before it is overwritten
     val_t penalty_top = penalty_here[0];
 #endif
+    // The very first cell in this segment uses penalty_left and penalty_diag, and then the first value
+    // of penalty_here (representing the penalty of the cell directly above this one)
     penalty_here[0] = cost_of_matrix_cell(query_val, ref[0], penalty_left,
                                           penalty_here[0], penalty_diag);
 #ifdef HIP_DEBUG
-    debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[0], penalty_left, penalty_top, penalty_diag);
-    // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);
-    // printf("[%0d,%0d,%0d]=(%.7f,%.7f,%.7f,%.7f)\n", block_id, row, column, penalty_here[0], penalty_left, penalty_top, penalty_diag);
+    record_matrix_cell_for_debugging(debug_data, block_id, row, first_column, penalty_here[0], penalty_left, penalty_top, penalty_diag);
 #endif
 
 #if ((SEGMENT_SIZE % 2) == 0)
@@ -88,44 +103,35 @@ namespace FullDTW
       // Updates the new penalty_here values for indices i and i+1
       penalty_temp[1] = penalty_here[i];
 #ifdef HIP_DEBUG
-      column = ref_batch * REF_TILE_SIZE + thread_id * SEGMENT_SIZE + i;
       penalty_top = penalty_here[i];
 #endif
       penalty_here[i] =
           cost_of_matrix_cell(query_val, ref[i], penalty_here[i - 1],
                               penalty_here[i], penalty_temp[0]);
 #ifdef HIP_DEBUG
-      debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[i], penalty_here[i - 1], penalty_top, penalty_temp[0]);
-      // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);
-      // printf("[%0d,%0d,%0d]=(%.7f,%.7f,%.7f,%.7f)\n", block_id, row, column, penalty_here[i], penalty_here[i - 1], penalty_top, penalty_temp[0]);
+      record_matrix_cell_for_debugging(debug_data, block_id, row, first_column + i, penalty_here[i], penalty_here[i - 1], penalty_top, penalty_temp[0]);
 #endif
 
       penalty_temp[0] = penalty_here[i + 1];
 #ifdef HIP_DEBUG
-      column = ref_batch * REF_TILE_SIZE + thread_id * SEGMENT_SIZE + i + 1;
       penalty_top = penalty_here[i + 1];
 #endif
       penalty_here[i + 1] =
           cost_of_matrix_cell(query_val, ref[i + 1], penalty_here[i],
                               penalty_here[i + 1], penalty_temp[1]);
 #ifdef HIP_DEBUG
-      debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[i + 1], penalty_here[i], penalty_top, penalty_temp[1]);
-      // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);
-      // printf("[%0d,%0d,%0d]=(%.7f,%.7f,%.7f,%.7f)\n", block_id, row, column, penalty_here[i + 1], penalty_here[i], penalty_top, penalty_temp[1]);
+      record_matrix_cell_for_debugging(debug_data, block_id, row, first_column + i + 1, penalty_here[i + 1], penalty_here[i], penalty_top, penalty_temp[1]);
 #endif
     }
 #if ((SEGMENT_SIZE > 1) && ((SEGMENT_SIZE % 2) == 0))
 #ifdef HIP_DEBUG
-    column = ref_batch * REF_TILE_SIZE + thread_id * SEGMENT_SIZE + SEGMENT_SIZE - 1;
     penalty_top = penalty_here[SEGMENT_SIZE - 1];
 #endif
     penalty_here[SEGMENT_SIZE - 1] =
         cost_of_matrix_cell(query_val, ref[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2],
                             penalty_here[SEGMENT_SIZE - 1], penalty_temp[0]);
 #ifdef HIP_DEBUG
-    debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + column] = make_float4(penalty_here[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2], penalty_top, penalty_temp[0]);
-    // debug_data[(block_id * REF_LEN * QUERY_LEN) + (row * REF_LEN) + (column)] = make_float4(block_id, row, column, 5);
-    // printf("[%0d,%0d,%0d]=(%.7f,%.7f,%.7f,%.7f)\n", block_id, row, column, penalty_here[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2], penalty_top, penalty_temp[0]);
+    record_matrix_cell_for_debugging(debug_data, block_id, row, first_column + SEGMENT_SIZE - 1, penalty_here[SEGMENT_SIZE - 1], penalty_here[SEGMENT_SIZE - 2], penalty_top, penalty_temp[0]);
 #endif
 #endif
   }

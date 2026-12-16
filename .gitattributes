@@ -1,0 +1,12 @@
+# Source, build and CI files are stored and checked out with LF line endings on
+# every platform. A CRLF shell script or Makefile recipe breaks on Linux.
+*.cpp text eol=lf
+*.hpp text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.toml text eol=lf
+Makefile text eol=lf
+.clang-format text eol=lf
+.clang-tidy text eol=lf
+.editorconfig text eol=lf

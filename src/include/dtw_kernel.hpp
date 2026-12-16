@@ -321,11 +321,16 @@ namespace FullDTW
         // penalty_diag = penalty_left;
         penalty_left = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
 
-        // ~~~~ Special case updates ~~~~
-        // When wave is a multiple of WARP_SIZE (WARP_SIZE, 2*WARP_SIZE, ...)
-        // we've processed through all the query values originally loaded into new_query_val
-        // so we need to load the next set of query values.
-        if ((wave & WARP_SIZE_MINUS_ONE) == 0)
+        // Every WARP_SIZE waves thread 0 has used up the WARP_SIZE query values that were
+        // loaded into new_query_val (one per thread), so the next WARP_SIZE values of this
+        // batch are loaded: thread t gets the value of row wave + t, and thread 0 uses row
+        // `wave` on the next wave.
+        // Special case: on wave QUERY_BATCH_SIZE the batch has no row left, so nothing is
+        // loaded. A load here would fetch the WARP_SIZE values after the batch: the next
+        // batch, the next read or, for the last read, memory past the end of the query
+        // buffer. new_query_val then keeps stale values. They reach thread 0 only after its
+        // last row, and a thread never uses a query value for a row that does not exist.
+        if (((wave & WARP_SIZE_MINUS_ONE) == 0) && (wave < QUERY_BATCH_SIZE))
         {
           new_query_val = query_of_this_read[(query_batch * QUERY_BATCH_SIZE) + wave + thread_id];
         }
@@ -433,11 +438,9 @@ namespace FullDTW
             penalty_diag = penalty_left;
           }
 
-          // new_query_val buffer is empty, reload
-          // If wave is a multiple of WARP_SIZE
-          // MQ: I don't know why it needs to load a new 'new_query_val' here...
-          // MQ: Also, this goes beyond the length of the query...?
-          if ((wave & WARP_SIZE_MINUS_ONE) == 0)
+          // Load the next WARP_SIZE query values of this batch, if it has any left
+          // (explained at the same place in the first tile's loop above).
+          if (((wave & WARP_SIZE_MINUS_ONE) == 0) && (wave < QUERY_BATCH_SIZE))
           {
             new_query_val = query_of_this_read[wave + thread_id + (query_batch * QUERY_BATCH_SIZE)];
           }
@@ -557,10 +560,9 @@ namespace FullDTW
           penalty_diag = penalty_left;
         }
 
-        // If wave is a multiple of WARP_SIZE
-        // MQ: I don't know why it needs to load a new 'new_query_val' here...
-        // MQ: Also, this goes beyond the length of the query...?
-        if ((wave & WARP_SIZE_MINUS_ONE) == 0)
+        // Load the next WARP_SIZE query values of this batch, if it has any left
+        // (explained at the same place in the first tile's loop above).
+        if (((wave & WARP_SIZE_MINUS_ONE) == 0) && (wave < QUERY_BATCH_SIZE))
         {
           new_query_val = query_of_this_read[wave + thread_id + (query_batch * QUERY_BATCH_SIZE)];
         }

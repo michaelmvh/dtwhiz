@@ -50,7 +50,7 @@ namespace
   // launch) replaced by this launch's read count, so the buffers are exactly as
   // large as the kernel is entitled to use:
   //   device_ref       REF_LEN                           the rearranged reference
-  //   device_query     reads * QUERY_LEN + WARP_SIZE     queries, then WARP_SIZE zeros
+  //   device_query     reads * QUERY_LEN                 the queries, nothing after them
   //   device_dist      reads                             not initialised
   //   device_last_row  reads * REF_LEN                   not initialised
   //   d_debug_data     reads * REF_LEN * QUERY_LEN       not initialised (HIP_DEBUG only)
@@ -65,8 +65,7 @@ namespace
 
     DeviceBuffersOfOneLaunch(const KernelUnderTest &kernel, const TestSignals &signals, std::size_t guard_count)
         : reference(static_cast<std::size_t>(kernel.reference_length), guard_count),
-          queries(static_cast<std::size_t>(kernel.read_count) * static_cast<std::size_t>(kernel.query_length) +
-                      static_cast<std::size_t>(kernel.warp_size),
+          queries(static_cast<std::size_t>(kernel.read_count) * static_cast<std::size_t>(kernel.query_length),
                   guard_count),
           distances(static_cast<std::size_t>(kernel.read_count), guard_count),
           last_rows(static_cast<std::size_t>(kernel.read_count) * static_cast<std::size_t>(kernel.reference_length),
@@ -97,12 +96,8 @@ namespace
           queries[next_query_index++] = Value(query_value);
         }
       }
-      // COPIED FROM src/main.cpp ("Pad the remaining WARP_SIZE elements with
-      // zeros"): the kernel reads up to WARP_SIZE values past the last query.
-      for (int i = 0; i < kernel.warp_size; i++)
-      {
-        queries[next_query_index++] = Value(0.0f);
-      }
+      // As in src/main.cpp, nothing follows the last query. A kernel that reads
+      // past it is reported (tracked run) or stopped by AddressSanitizer (plain run).
     }
   };
 

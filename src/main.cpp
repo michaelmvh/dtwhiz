@@ -61,7 +61,7 @@ static_assert(queryBatchSizeIsNoLargerThanQueryLength(QUERY_LEN, QUERY_BATCH_SIZ
 static_assert(queryLengthIsWholeNumberOfQueryBatches(QUERY_LEN, QUERY_BATCH_SIZE),
               "QUERY_LEN does not divide evenly into batches of QUERY_BATCH_SIZE");
 static_assert(queryBatchSizeIsWholeNumberOfWarps(QUERY_BATCH_SIZE, WARP_SIZE),
-              "QUERY_BATCH_SIZE is not a multiple of WARP_SIZE. The kernel loads query values WARP_SIZE at a time and would read past the end of the query buffer");
+              "QUERY_BATCH_SIZE is not a multiple of WARP_SIZE. The kernel loads query values WARP_SIZE at a time and would read past the end of a query batch");
 static_assert(referenceHoldsAtLeastOneTile(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
               "REF_TILE_COUNT <= 0: REF_LEN is smaller than one tile of REF_TILE_SIZE = SEGMENT_SIZE * WARP_SIZE values. Check REF_LEN and SEGMENT_SIZE");
 static_assert(referenceLengthIsWholeNumberOfTiles(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
@@ -78,7 +78,8 @@ constexpr size_t warp_size = WARP_SIZE;
 // One kernel launch on one stream handles up to this many reads, one GPU block each.
 constexpr size_t reads_per_stream = BLOCK_NUM;
 constexpr size_t stream_count = STREAM_NUM;
-// The number of values in all queries together, without the padding after them.
+// The number of values in all queries together. The query buffers hold exactly the
+// queries: the kernel never reads past the last value of a query batch.
 constexpr size_t query_value_count = number_of_reads * query_length;
 #ifdef HIP_DEBUG
 // The debug output holds one float4 for every cell of every read's DTW matrix.
@@ -125,7 +126,7 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   // On the host:
   ASSERT(hipHostMalloc(&host_ref, sizeof(value_t) * reference_length));
   ASSERT(hipHostMalloc(&temp_host_ref, sizeof(value_t) * reference_length));
-  ASSERT(hipHostMalloc(&host_query, sizeof(value_t) * (query_value_count + warp_size)));
+  ASSERT(hipHostMalloc(&host_query, sizeof(value_t) * query_value_count));
   ASSERT(hipHostMalloc(&host_dist, sizeof(value_t) * number_of_reads));
 #ifdef HIP_DEBUG
   ASSERT(hipHostMalloc(&host_debug_data, sizeof(float4) * matrix_cells_per_read * number_of_reads));
@@ -134,7 +135,7 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   ASSERT(hipMalloc(&device_ref, sizeof(value_t) * reference_length));
   for (size_t stream_id = 0; stream_id < stream_count; stream_id++)
   {
-    ASSERT(hipMalloc(&device_query[stream_id], (sizeof(value_t) * (reads_per_stream * query_length + warp_size))));
+    ASSERT(hipMalloc(&device_query[stream_id], (sizeof(value_t) * (reads_per_stream * query_length))));
     ASSERT(hipMalloc(&device_dist[stream_id], (sizeof(value_t) * reads_per_stream)));
     ASSERT(hipMalloc(&device_last_row[stream_id], (sizeof(value_t) * (reference_length * reads_per_stream))));
     // Create the stream (saving into global variable 'stream_var')
@@ -188,13 +189,6 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
     std::cout << std::endl;
   }
 #endif
-  // Pad the remaining WARP_SIZE elements with zeros
-  // MQ: Suuuuper not sure why we do this
-  for (size_t i = 0; i < warp_size; i++)
-  {
-    host_query[query_value_count + i] = 0.0f;
-  }
-
   // Rearrange the reference values for memory coalescing on the device
   // (optimization). Each WARP_SIZE length chunk of host_ref is populated
   // with values collected by taking strides of length SEGMENT_SIZE.
@@ -260,7 +254,7 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
       ASSERT(hipMemcpyAsync(
           device_query[stream_id],
           &host_query[first_query_value_index],
-          (sizeof(value_t) * (query_length * workload.read_count + warp_size)),
+          (sizeof(value_t) * (query_length * workload.read_count)),
           hipMemcpyHostToDevice, stream_var[stream_id]));
 
       // Launch the kernel

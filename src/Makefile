@@ -3,7 +3,10 @@ HIPCC ?= hipcc
 # The GPU architecture to generate kernel code for. gfx90a is the AMD MI200 series.
 OFFLOAD_ARCH ?= gfx90a
 
-CXXFLAGS = -fno-omit-frame-pointer -march=native
+# The C++ standard is set explicitly so the build does not depend on the compiler's default.
+CXX_STANDARD ?= c++20
+
+CXXFLAGS = -std=$(CXX_STANDARD) -fno-omit-frame-pointer -march=native
 HIPCFLAGS = -O2 -Wall --offload-arch=$(OFFLOAD_ARCH)
 
 # To avoid the warnings about ignoring the return value of functions declared with 'nodiscard' (want the return values checked)

@@ -20,34 +20,18 @@ Then the test suite can be run from `test/` using:
 python3 run_tests.py
 ```
 
-This will perform a number of builds and runs of DTWax and will verify the results by comparing the DTWax scores with the [dtw-python](https://pypi.org/project/dtw-python/) scores. Results are printed to the console, something like this:
+This will perform a number of builds and runs of DTWax and will verify the results by comparing the DTWax scores with the [dtw-python](https://pypi.org/project/dtw-python/) scores.
 
-```
-~~~~~~~~
-Test 5: r64_q64
-~~~~~~~~
-Testing a reference of length 64 and a single query of length 64
-There are 4 sub-tests which check that DTWax is doing global alignment
-Subtest 1: Reference is all 1s, Query is all 1s except query[0]=5
-         DTWax scores: [16]
-         Python scores: [16.0]
-Test passed.
-Subtest 2: Reference is all 1s, Query is all 1s except query[-1]=5
-         DTWax scores: [16]
-         Python scores: [16.0]
-Test passed.
-Subtest 3: Reference is all 1s except reference[0]=5, Query is all 1s
-         DTWax scores: [16]
-         Python scores: [16.0]
-Test passed.
-Subtest 4: Reference is all 1s except reference[-1]=5, Query is all 1s
-         DTWax scores: [16]
-         Python scores: [16.0]
-Test passed.
-```
+Each test ends in one of three ways: it **passed**, it **failed** (the results did not match, or DTWax could not be built or run), or it was **skipped** because something it needs from outside the repository is missing (the reason is printed). The run ends with a summary such as `3 passed, 1 failed, 1 skipped (of 5 tests)`, and `run_tests.py` exits with code 1 if any test failed and 0 otherwise. Skipped tests do not change the exit code.
 
 ### Adding tests
-Tests can be toggled on/off in `test_DTWax.py` and tests can be added to `tests.py`. Helpful utilities live in `run_test.py`
+Tests are functions in `test/tests.py`; helpers for building and running DTWax and for comparing its results live in `test/test_utils.py` and `test/score_comparison.py`. A test returns `True` if it passed and `False` if it failed, and raises `test_utils.PrerequisiteMissingError` with a reason to be reported as skipped.
+
+### Testing the harness itself
+The harness has its own unit tests in `test/unit_tests`, which need no GPU:
+```
+uv run pytest
+```
 
 # Acknowledgements
 

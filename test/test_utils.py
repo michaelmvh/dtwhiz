@@ -66,6 +66,15 @@ class DTWaxError(RuntimeError):
     """Building or running DTWax failed, or its output was not what the harness expects."""
 
 
+class PrerequisiteMissingError(Exception):
+    """A test cannot run here because something outside the repository is absent.
+
+    A test raises this, with the reason as its message, to be reported as
+    skipped instead of as passed or failed. It is for a missing package or
+    data set, not for a DTWax that fails to build or run.
+    """
+
+
 class InvalidShapeError(ValueError):
     """A test asked for a data shape that DTWax cannot be built for."""
 

@@ -327,7 +327,6 @@ namespace FullDTW
 
         // ~~~~ Update variables for next wave ~~~~
         query_val = __shfl_up(query_val, 1);
-        // penalty_diag = penalty_left;
         penalty_left = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
 
         // Every WARP_SIZE waves thread 0 has used up the WARP_SIZE query values that were
@@ -520,8 +519,6 @@ namespace FullDTW
         for (int i = 0; i < SEGMENT_SIZE; i++)
         {
           penalty_here[i] =
-              // last_row_of_this_read[REF_LEN - REF_TILE_SIZE +
-              //                 thread_id + i * WARP_SIZE];
               last_row_of_this_read[(REF_TILE_COUNT - 1) * REF_TILE_SIZE +
                                     thread_id + i * WARP_SIZE];
         }
@@ -543,7 +540,6 @@ namespace FullDTW
       if (thread_id == 0)
       {
         query_val = new_query_val;
-        // MQ: INTENTIONALLY BREAKING THIS FOR PRODUCING DEBUG PLOTS
         penalty_left = penalty_last_col[0];
       }
       new_query_val = __shfl_down(new_query_val, 1);
@@ -586,7 +582,6 @@ namespace FullDTW
         new_query_val = __shfl_down(new_query_val, 1);
 
         // Transfer border cell info
-        // penalty_diag = penalty_left;
         penalty_left = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
         // Thread 0's left neighbour is the last column of the tile to the left. The row
         // thread 0 computes on the next wave is row `wave`, and penalty_last_col has
@@ -604,15 +599,9 @@ namespace FullDTW
 #if QUERY_BATCH_COUNT > 1
       for (int i = 0; i < SEGMENT_SIZE; i++)
       {
-        last_row_of_this_read[REF_LEN - REF_TILE_SIZE + thread_id +
-                              i * WARP_SIZE] = penalty_here[i];
+        last_row_of_this_read[(REF_TILE_COUNT - 1) * REF_TILE_SIZE +
+                              thread_id + i * WARP_SIZE] = penalty_here[i];
       }
-
-      // for (int i = 0; i < SEGMENT_SIZE; i++)
-      // {
-      //   last_row_of_this_read[(REF_TILE_COUNT - 1) * REF_TILE_SIZE +
-      //                   thread_id + i * WARP_SIZE] = penalty_here[i];
-      // }
 #endif
 
 #endif

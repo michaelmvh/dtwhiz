@@ -119,7 +119,6 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   value_t *device_query[STREAM_NUM];    // One device_query per stream
   value_t *device_dist[STREAM_NUM];     // One device_dist (distance results) per stream
   value_t *device_last_row[STREAM_NUM]; // Last row of sub-matrix (one per stream)
-// MQ Debugging
 #ifdef HIP_DEBUG
   float4 *host_debug_data; // On the host side
   float4 *d_debug_data[STREAM_NUM];
@@ -146,7 +145,6 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
     ASSERT(hipMalloc(&device_last_row[stream_id], (sizeof(value_t) * (reference_length * reads_per_stream))));
     // Create the stream (saving into global variable 'stream_var')
     ASSERT(hipStreamCreate(&stream_var[stream_id]));
-// MQ Debugging
 #ifdef HIP_DEBUG
     // A whole DTW matrix per read is large (16 bytes per cell), so each stream's debug buffer
     // only has room for the most reads that the stream is ever given in one batch,
@@ -267,7 +265,6 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
       distances<value_t>(device_ref, device_query[stream_id],
                          device_dist[stream_id], workload.read_count,
                          stream_var[stream_id], device_last_row[stream_id]
-// MQ Debugging
 #ifdef HIP_DEBUG
                          ,
                          d_debug_data[stream_id]
@@ -294,7 +291,6 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
           (sizeof(float4) * matrix_cells_per_read * workload.read_count),
           hipMemcpyDeviceToHost,
           stream_var[stream_id]));
-      // 0));
 #endif
     }
   }
@@ -319,16 +315,6 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   TIMERSTOP(print_results)
 
 #ifdef HIP_DEBUG
-  // for (int j = 0; j < NUM_READS; j++)
-  // {
-  //   std::string filename = "./debug_output/debug_matrices_" + std::to_string(REF_LEN) + "_" + std::to_string(QUERY_LEN) + "_" + std::to_string(j) + ".bin";
-  //   std::ofstream file(filename, std::ios::binary);
-
-  //   // Write the appropriate data from host_debug_data[j * REF_LEN * QUERY_LEN] to the file
-  //   int start_index = j * REF_LEN * QUERY_LEN;
-  //   file.write(reinterpret_cast<char*>(&host_debug_data[start_index]), sizeof(float4) * REF_LEN * QUERY_LEN);
-  //   file.close();
-  // }
   std::string filename = "./debug_output/debug_matrices_" + std::to_string(getpid()) + ".bin";
   printf("Writing debug data to %s\n", filename.c_str());
   std::ofstream file(filename, std::ios::binary);

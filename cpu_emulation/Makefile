@@ -77,13 +77,22 @@ large_query_batch_shapes := 1:128:1:1:2 2:128:2:2:2 3:128:3:2:2 1:576:1:1:2 4:57
 # and a large SEGMENT_SIZE as used for full-length protein references.
 other_shapes := 8:320:5:1:2 32:576:2:1:1
 
-all_shapes := $(sweep_shapes) $(large_query_batch_shapes) $(other_shapes)
+# Tile counts the sweep does not have. The kernel treats the first tile, the tiles in
+# between and the last tile differently: with 3 tiles there is exactly one in between,
+# with 4 there are two. Each with one query batch and with three (a first, a middle and
+# a last batch), for SEGMENT_SIZE 1 and an odd one. Then two shapes that combine an odd
+# SEGMENT_SIZE, or three tiles, with a QUERY_BATCH_SIZE of several warps.
+tile_count_shapes := $(foreach tiles,3 4,$(foreach batches,1 3,$(foreach segment,1 5,$(segment):64:$(tiles):$(batches):2))) \
+                     7:128:2:3:2 1:192:3:2:2
+
+all_shapes := $(sweep_shapes) $(large_query_batch_shapes) $(other_shapes) $(tile_count_shapes)
 
 # A smaller set for the sanitizer builds in CI, which run about six times slower:
-# the sweep without SEGMENT_SIZE 4 and 8, and two shapes with QUERY_BATCH_SIZE 128.
+# the sweep without SEGMENT_SIZE 4 and 8, two shapes with QUERY_BATCH_SIZE 128, and
+# two of the tile count shapes (3 tiles with one batch, 4 tiles with three).
 # It still has 1, odd and even SEGMENT_SIZE and every tile and batch count.
 reduced_shapes := $(foreach tiles,1 2 5,$(foreach batches,1 2 5,$(foreach segment,1 2 3,$(segment):64:$(tiles):$(batches):3))) \
-                  2:128:2:2:2 3:128:3:2:2
+                  2:128:2:2:2 3:128:3:2:2 1:64:3:1:2 5:64:4:3:2
 
 # SHAPE_SET=all (the default) or SHAPE_SET=reduced.
 SHAPE_SET ?= all

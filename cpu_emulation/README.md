@@ -141,7 +141,9 @@ A test is one **shape**, one **build variant** and one **data set**; its id is
   `SEGMENT_SIZE` `S`, `QUERY_BATCH_SIZE` `Q`, `N` reads. The list is at the top
   of the `Makefile`: the sweep tiles {1,2,5} x batches {1,2,5} x segment
   {1,2,3,4,8} (which contains reference 2560 / query 320 / segment 8), shapes
-  with `QUERY_BATCH_SIZE` 128, 320 and 576, and one with `SEGMENT_SIZE` 32.
+  with `QUERY_BATCH_SIZE` 128, 320 and 576, one with `SEGMENT_SIZE` 32, and
+  shapes with 3 and 4 tiles (exactly one, and two, tiles between the first and
+  the last) with 1 and 3 query batches.
 * Variants: `default`, `no_ref_del` (`-DNO_REF_DEL`), `debug` (`-DHIP_DEBUG`)
   and `debug_no_ref_del`. The debug variants make the kernel record every
   matrix cell, and the harness compares the whole matrix, including the

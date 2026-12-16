@@ -5,11 +5,18 @@
 // function called from main, and the exit code is 1 if any CHECK failed.
 
 #include "../include/batch_plan.hpp"
+#include "../include/read_from_binary.hpp"
+#include "../include/read_from_txt.hpp"
 #include "../include/reference_rearrangement.hpp"
 
 #include <cstddef>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace
@@ -29,6 +36,146 @@ namespace
   }
 
 #define CHECK(condition) recordCheck((condition), #condition, __FILE__, __LINE__)
+
+  // True if the action throws a std::runtime_error whose message contains the given text.
+  template <typename Action>
+  bool throwsRuntimeErrorMentioning(const Action &action, const std::string &expected_text_in_message)
+  {
+    try
+    {
+      action();
+    }
+    catch (const std::runtime_error &error)
+    {
+      const bool message_is_as_expected = std::string(error.what()).find(expected_text_in_message) != std::string::npos;
+      if (!message_is_as_expected)
+      {
+        fprintf(stderr, "  the message was: %s\n", error.what());
+      }
+      return message_is_as_expected;
+    }
+    return false;
+  }
+
+  // A directory for the input files that the reader tests write; removed with its contents at the end.
+  class TemporaryDirectory
+  {
+  public:
+    TemporaryDirectory() : path_(std::filesystem::temp_directory_path() / ("dtwhiz_host_unit_tests_" + std::to_string(getpid())))
+    {
+      std::filesystem::create_directories(path_);
+    }
+    ~TemporaryDirectory()
+    {
+      // The error code overload does not throw, which a destructor must not do.
+      std::error_code ignored_error;
+      std::filesystem::remove_all(path_, ignored_error);
+    }
+    TemporaryDirectory(const TemporaryDirectory &) = delete;
+    TemporaryDirectory &operator=(const TemporaryDirectory &) = delete;
+    TemporaryDirectory(TemporaryDirectory &&) = delete;
+    TemporaryDirectory &operator=(TemporaryDirectory &&) = delete;
+
+    // Writes a file with exactly these bytes and returns its path.
+    [[nodiscard]] std::string writeFile(const std::string &file_name, const std::string &contents) const
+    {
+      const std::string file_path = (path_ / file_name).string();
+      std::ofstream file(file_path, std::ios::binary);
+      file.write(contents.data(), static_cast<std::streamsize>(contents.size()));
+      return file_path;
+    }
+
+    [[nodiscard]] std::string pathOfMissingFile() const
+    {
+      return (path_ / "this_file_does_not_exist").string();
+    }
+
+  private:
+    std::filesystem::path path_;
+  };
+
+  // The bytes of these values as a raw float32 file holds them.
+  std::string bytesOfFloat32Values(const std::vector<float> &values)
+  {
+    return {reinterpret_cast<const char *>(values.data()), values.size() * sizeof(float)};
+  }
+
+  // A value that no test file contains, to recognise places a reader did not write to.
+  constexpr value_t untouched = -999.0f;
+
+  // ~~~ Reference text reader ~~~
+
+  void testReferenceTextReader(const TemporaryDirectory &directory)
+  {
+    {
+      std::vector<value_t> reference(4, untouched);
+      readRefFromTxt(directory.writeFile("reference.txt", "1.5 -2 3e2 4\n"), reference.data(), reference.size());
+      CHECK((reference == std::vector<value_t>{1.5f, -2.0f, 300.0f, 4.0f}));
+    }
+    {
+      // No newline at the end of the line, and only the first line is the reference.
+      std::vector<value_t> reference(2, untouched);
+      readRefFromTxt(directory.writeFile("reference.txt", "7 8"), reference.data(), reference.size());
+      CHECK((reference == std::vector<value_t>{7.0f, 8.0f}));
+      readRefFromTxt(directory.writeFile("reference.txt", "5 6\n9 9 9\n"), reference.data(), reference.size());
+      CHECK((reference == std::vector<value_t>{5.0f, 6.0f}));
+    }
+    std::vector<value_t> reference(4, untouched);
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readRefFromTxt(directory.writeFile("reference.txt", "1 2 3\n"), reference.data(), 4); },
+                                       "fewer numbers than the expected REF_LEN=4"));
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readRefFromTxt(directory.writeFile("reference.txt", "1 2 3 4 5\n"), reference.data(), 4); },
+                                       "more numbers than the expected REF_LEN=4"));
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readRefFromTxt(directory.writeFile("reference.txt", ""), reference.data(), 4); },
+                                       "Could not find reference data"));
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readRefFromTxt(directory.pathOfMissingFile(), reference.data(), 4); },
+                                       "does not exist or cannot be opened"));
+  }
+
+  // ~~~ Query text reader ~~~
+
+  void testQueryTextReader(const TemporaryDirectory &directory)
+  {
+    {
+      // Two reads of three values; empty lines are skipped.
+      std::vector<value_t> queries(6, untouched);
+      readQueriesFromTxt(directory.writeFile("queries.txt", "1 2 3\n\n4 5 6\n\n"), queries.data(), 2, 3);
+      CHECK((queries == std::vector<value_t>{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f}));
+    }
+    std::vector<value_t> queries(6, untouched);
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readQueriesFromTxt(directory.writeFile("queries.txt", "1 2 3\n4 5\n"), queries.data(), 2, 3); },
+                                       "fewer numbers than the expected QUERY_LEN=3"));
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readQueriesFromTxt(directory.writeFile("queries.txt", "1 2 3 4\n5 6 7\n"), queries.data(), 2, 3); },
+                                       "more numbers than the expected QUERY_LEN=3"));
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readQueriesFromTxt(directory.writeFile("queries.txt", "1 2 3\n"), queries.data(), 2, 3); },
+                                       "does not match the expected NUM_READS=2"));
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readQueriesFromTxt(directory.pathOfMissingFile(), queries.data(), 2, 3); },
+                                       "does not exist or cannot be opened"));
+  }
+
+  // ~~~ Query binary reader ~~~
+
+  void testQueryBinaryReader(const TemporaryDirectory &directory)
+  {
+    {
+      // Two reads of three values, and one more element that the reader must leave alone.
+      const std::vector<float> values_in_file = {1.0f, 2.5f, -3.0f, 4.0f, 5.0f, 6.25f};
+      std::vector<value_t> queries(7, untouched);
+      readQueriesFromBin(directory.writeFile("queries.bin", bytesOfFloat32Values(values_in_file)), queries.data(), 2, 3);
+      CHECK((queries == std::vector<value_t>{1.0f, 2.5f, -3.0f, 4.0f, 5.0f, 6.25f, untouched}));
+    }
+    std::vector<value_t> queries(6, untouched);
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readQueriesFromBin(directory.pathOfMissingFile(), queries.data(), 2, 3); },
+                                       "does not exist or cannot be opened"));
+  }
 
   // ~~~ Reference rearrangement ~~~
 
@@ -232,6 +379,11 @@ namespace
 
   void runAllTests()
   {
+    const TemporaryDirectory directory_for_input_files;
+    testReferenceTextReader(directory_for_input_files);
+    testQueryTextReader(directory_for_input_files);
+    testQueryBinaryReader(directory_for_input_files);
+
     testRearrangementOfTheDocumentedExample();
     testRearrangementWithSegmentSizeOneChangesNothing();
     testRearrangementForManyShapes();

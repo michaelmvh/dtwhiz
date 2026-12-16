@@ -151,9 +151,9 @@ int main(int argc, char **argv)
 
   TIMERSTART(load_data)
 
-  readRefFromTxt(ref_data_file, temp_host_ref);
-  // readQueriesFromTxt(query_data_file, host_query);
-  readQueriesFromBin(query_data_file, host_query);
+  readRefFromTxt(ref_data_file, temp_host_ref, REF_LEN);
+  // readQueriesFromTxt(query_data_file, host_query, NUM_READS, QUERY_LEN);
+  readQueriesFromBin(query_data_file, host_query, NUM_READS, QUERY_LEN);
 
 #ifdef HIP_DEBUG
   // Output the data to verify it was read correctly

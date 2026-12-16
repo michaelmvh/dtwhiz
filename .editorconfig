@@ -1,0 +1,42 @@
+# Editor defaults shared by everyone working on the repository.
+# https://editorconfig.org
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{cpp,hpp}]
+indent_style = space
+indent_size = 2
+
+[*.sh]
+indent_style = space
+indent_size = 2
+# Read by shfmt: indent the patterns inside a case statement.
+switch_case_indent = true
+
+[*.py]
+indent_style = space
+indent_size = 4
+
+[*.{yml,yaml,toml}]
+indent_style = space
+indent_size = 2
+
+# Make requires recipes to be indented with a tab.
+[Makefile]
+indent_style = tab
+
+# Markdown uses two trailing spaces as a line break, and README.md has CRLF endings.
+[*.md]
+trim_trailing_whitespace = false
+end_of_line = unset
+
+# Data files are compared byte for byte by the tests and are left as they are.
+[{data_files,test}/*.txt]
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset

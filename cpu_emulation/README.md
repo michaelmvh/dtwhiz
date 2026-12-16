@@ -182,12 +182,12 @@ comment explaining it. The list is strict in both directions: an unlisted
 issue fails the run, and so does a listed issue that no longer occurs. When
 you fix the kernel, the run tells you which entries to delete.
 
-At the time of writing the list has two groups (details in the file):
-
-1. Every shape with at least 3 reference tiles and 2 query batches: thread 0
-   reads `dist[block_id]` and thread 63 writes it in the same step.
-2. The tests in which that race changes an output. In ascending thread order
-   every test matches the reference exactly.
+At the time of writing the list is empty: every test passes under all three
+schedules without any issue. It used to hold a read past the end of
+`penalty_last_col` (every shape with more than one reference tile) and a data
+race on `dist[block_id]` that made the outputs depend on the thread order
+(shapes with at least 3 reference tiles and 2 query batches). Both are fixed
+in the kernel; the git history of the file has the details.
 
 ## Limits: what this does not tell you about a real GPU
 
@@ -196,9 +196,6 @@ At the time of writing the list has two groups (details in the file):
   thread after another. For a kernel without data races the two are the same.
   For a kernel with one, the emulator proves the race and shows that results
   can differ, but it cannot say which result a particular GPU produces.
-  (For the `dist` race: executing statement by statement puts thread 0's read
-  before thread 63's write, which is what the ascending schedule does, and
-  that schedule matches the reference.)
 * **Only shuffles synchronise.** There is no `__syncthreads`, no atomics, no
   ballot / vote functions, no shuffle `width` other than the whole warp. A
   kernel that uses them will not compile or will be reported as unsupported.

@@ -49,7 +49,9 @@
 //   * The corner between four rectangles: the diagonal of thread 0's first cell, in a
 //     tile that is not the first and a batch that is not the first, is the bottom-right
 //     cell of the rectangle above and to the left. By then that tile has overwritten its
-//     part of device_last_row, so the value is set aside earlier, in dist[block_id].
+//     part of device_last_row. So when a tile loads its row "above", the last thread
+//     holds that corner value for the tile to the right, and hands it to thread 0 with
+//     one __shfl_down across the whole warp (corner_diagonal_for_next_tile).
 //
 // The result is the bottom-right cell of the whole matrix: the last thread's
 // penalty_here[SEGMENT_SIZE - 1] after the last rectangle. It is written to dist[block_id].
@@ -216,6 +218,12 @@ namespace FullDTW
     // TWICE_WARP_SIZE_MINUS_ONE on, and by then every thread holds a real penalty
     // that was shuffled down from the last thread.
     val_t last_col_penalty_shuffled = INFINITY;
+    // Only meaningful on thread 0, in query batches after the first: the bottom-right cell
+    // of the rectangle above the tile that was started last. That is the diagonal of the
+    // first cell of the tile to its right (see "The corner" at the top of this file).
+    // Initialized only so that no indeterminate value is ever copied; in the first query
+    // batch it is not used.
+    val_t corner_diagonal_for_next_tile = INFINITY;
 #endif
 
 #pragma unroll
@@ -251,13 +259,14 @@ namespace FullDTW
               device_last_row[block_id * REF_LEN + thread_id + i * WARP_SIZE];
         }
         penalty_diag = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
-        if (thread_id == WARP_SIZE_MINUS_ONE)
-        {
-          // When on query_batch > 0, we penalty_here is the last row of the submatrix above this one
-          // The last element of this row will be the penalty_diag for the initial cell in the next submatrix
-          // We save this value into dist for the next submatrix (we will overwrite last_row with our own values)
-          dist[block_id] = penalty_here[SEGMENT_SIZE - 1];
-        }
+#if REF_TILE_COUNT > 1
+        // penalty_here is now the last row of the rectangle above this one. The last thread's
+        // last value is the diagonal of the first cell of the next tile, which thread 0
+        // computes. It has to be handed over now, because this tile overwrites its part of
+        // device_last_row before the next tile starts. A shuffle down by WARP_SIZE - 1 gives
+        // thread 0 the last thread's value; every other thread keeps its own, unused.
+        corner_diagonal_for_next_tile = __shfl_down(penalty_here[SEGMENT_SIZE - 1], WARP_SIZE_MINUS_ONE);
+#endif
       }
 #endif
 
@@ -369,17 +378,15 @@ namespace FullDTW
                                 thread_id + i * WARP_SIZE];
           }
           penalty_diag = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
-          // MQ: Attempt and getting the correct diag element
+          // Thread 0's diagonal comes from the previous tile: the corner value that tile
+          // handed over when it loaded its own row above.
           if (thread_id == 0)
           {
-            penalty_diag = dist[block_id];
-            // MQ: INTENTIONALLY BREAKING THIS FOR PRODUCING DEBUG PLOTS
-            // penalty_diag = INFINITY;
+            penalty_diag = corner_diagonal_for_next_tile;
           }
-          if (thread_id == WARP_SIZE_MINUS_ONE)
-          {
-            dist[block_id] = penalty_here[SEGMENT_SIZE - 1];
-          }
+          // Now hand this tile's corner value to thread 0 for the next tile, as the first
+          // tile does. Thread 0 has just used the old value, so it may be replaced.
+          corner_diagonal_for_next_tile = __shfl_down(penalty_here[SEGMENT_SIZE - 1], WARP_SIZE_MINUS_ONE);
         }
 
         // Load next WARP_SIZE query values from memory into new_query_val buffer
@@ -493,12 +500,11 @@ namespace FullDTW
                               thread_id + i * WARP_SIZE];
         }
         penalty_diag = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
-        // MQ: Attempt at getting the correct diag element
+        // Thread 0's diagonal comes from the previous tile: the corner value that tile
+        // handed over when it loaded its own row above.
         if (thread_id == 0)
         {
-          penalty_diag = dist[block_id];
-          // MQ: INTENTIONALLY BREAKING THIS FOR PRODUCING DEBUG PLOTS
-          // penalty_diag = INFINITY;
+          penalty_diag = corner_diagonal_for_next_tile;
         }
       }
 
@@ -588,7 +594,7 @@ namespace FullDTW
 
     } // end of the query_batch loop
 
-    // return result
+    // The result: the bottom-right cell of the whole matrix. This is the only access to dist.
     if (thread_id == WARP_SIZE_MINUS_ONE)
     {
       dist[block_id] = penalty_here[SEGMENT_SIZE - 1];

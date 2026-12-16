@@ -2,14 +2,20 @@
 # Stop at the first failing command, unset variable or failing pipeline stage.
 set -euo pipefail
 
-# Parse arguments (ref_len, query_len, num_reads, -debug, -segment_size, -query_batch_size)
+# Parse arguments (ref_len, query_len, num_reads, -debug, -no_ref_del, -segment_size, -query_batch_size)
 make_target="all" segment_size=1 query_batch_size=64
 ref_len="" query_len="" num_reads=""
+# 1 compiles the cost function that forbids reference deletions (-DNO_REF_DEL).
+no_ref_del=0
 
 while [ $# -gt 0 ]; do
   case $1 in
     -debug)
       make_target="debug"
+      shift
+      ;;
+    -no_ref_del)
+      no_ref_del=1
       shift
       ;;
     -segment_size)
@@ -99,7 +105,7 @@ if ! cd "$src_dir"; then
 fi
 
 # Run make. A failed clean also fails the build, so a stale binary is never reported as a success.
-if make clean && make "$make_target"; then
+if make clean && make "$make_target" "NO_REF_DEL=$no_ref_del"; then
   echo -e "Successfully built.\n"
 else
   echo "Error: Build failed." >&2

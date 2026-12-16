@@ -11,6 +11,14 @@ HIPCFLAGS = -O2 -Wall --offload-arch=$(OFFLOAD_ARCH)
 # To avoid the warnings about unused parameters
 CXXFLAGS += -Wno-unused-parameter
 
+# NO_REF_DEL=1 compiles the cost function that forbids reference deletions.
+# Make does not notice a changed flag, so run `make clean` when switching
+# (build/build_DTWax_v2.sh always does).
+NO_REF_DEL ?= 0
+ifeq ($(NO_REF_DEL),1)
+CXXFLAGS += -DNO_REF_DEL
+endif
+
 MAIN_FILE = main.cpp
 # main.cpp is the only translation unit and it includes every file under include/
 # (DTW.hpp includes DTW.cpp), so a change to any of them must trigger a rebuild.

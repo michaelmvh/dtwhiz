@@ -7,6 +7,11 @@ on: [push, pull_request]
 permissions:
   contents: read
 
+# A newer push to the same branch replaces a run that is still going.
+concurrency:
+  group: cpu-emulation-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   cpu-emulation:
     # Run once per change: on the push, and on pull requests only when they
@@ -21,7 +26,7 @@ jobs:
         compiler: [g++, clang++]
         sanitize: [0, 1]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Show compiler version
         run: ${{ matrix.compiler }} --version

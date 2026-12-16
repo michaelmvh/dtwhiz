@@ -48,6 +48,8 @@ void open_shared_memory_declaration(const char *declaring_file, int declaring_li
   a_shared_memory_declaration_is_open = true;
 }
 
+void close_shared_memory_declaration() { a_shared_memory_declaration_is_open = false; }
+
 void notice_default_constructed_value(const TrackedFloat *address)
 {
   if (!a_shared_memory_declaration_is_open)
@@ -110,10 +112,7 @@ void MemoryChecker::begin_next_step(const std::string &description_of_where_the_
 
 void MemoryChecker::reset_shared_memory_for_new_block()
 {
-  // Special case: a marker whose array has no TrackedFloat elements (the
-  // plain-float instantiation of the kernel) must not leave its declaration
-  // open, or the next kernel local would be mistaken for shared memory.
-  a_shared_memory_declaration_is_open = false;
+  close_shared_memory_declaration();
   for (WatchedBuffer &array : shared_memory_arrays())
   {
     for (std::size_t value_index = 0; value_index < array.value_count; value_index++)

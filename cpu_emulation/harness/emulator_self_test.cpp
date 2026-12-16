@@ -194,8 +194,8 @@ void test_shared_memory_is_shared_within_a_block_and_fresh_for_each_block()
         value_was_initialised_at_block_start[blockIdx.x] = left_by_previous_block.is_initialised() ? 1 : 0;
         shared_values[3] = 10.0f + static_cast<float>(blockIdx.x);
       }
-      float unused = 0.0f;
-      unused = __shfl_up(unused, 1); // a new step, so the read below does not race with the write above
+      // A shuffle only to start a new step, so that the read below does not race with the write above.
+      (void)__shfl_up(0.0f, 1);
       if (threadIdx.x == 5)
       {
         const TrackedFloat written_by_thread_zero = shared_values[3];
@@ -215,6 +215,31 @@ void test_shared_memory_is_shared_within_a_block_and_fresh_for_each_block()
   }
 }
 
+void test_shared_array_of_plain_floats_does_not_confuse_the_emulator()
+{
+  std::cout << "a __shared__ array of plain floats leaves later TrackedFloat values alone" << std::endl;
+  MemoryChecker first_checker;
+  warp_emulator::launch_emulated_kernel(settings_for(all_schedules[0]), first_checker, []
+                                        {
+    __shared__ float shared_plain_values[4];
+    if (threadIdx.x == 0)
+    {
+      shared_plain_values[0] = 1.0f;
+    } });
+
+  // Values created after that launch are ordinary memory, not a shared array:
+  // the next launch must not make them uninitialised when its block starts.
+  std::vector<TrackedFloat> ordinary_values(4);
+  for (TrackedFloat &value : ordinary_values)
+  {
+    value = 3.0f;
+  }
+  MemoryChecker second_checker;
+  warp_emulator::launch_emulated_kernel(settings_for(all_schedules[0]), second_checker, [] {});
+  expect(ordinary_values[0].is_initialised() && ordinary_values[3].is_initialised(),
+         "values created after the launch to keep their contents");
+}
+
 // Thread 0 reads a value that thread 63 overwrites. With `shuffle_between`
 // the two accesses are in different steps and all is well; without it they
 // race, and which value thread 0 sees depends on the schedule.
@@ -230,8 +255,7 @@ float run_read_and_write_of_one_value(const Schedule &schedule, bool shuffle_bet
     }
     if (shuffle_between)
     {
-      float unused = 0.0f;
-      unused = __shfl_up(unused, 1);
+      (void)__shfl_up(0.0f, 1);
     }
     if (threadIdx.x == 0)
     {
@@ -312,11 +336,10 @@ std::vector<int> record_thread_order(const Schedule &schedule)
   MemoryChecker checker;
   warp_emulator::launch_emulated_kernel(settings_for(schedule), checker, [&]
                                         {
-    float unused = 0.0f;
     for (int step = 0; step < 3; step++)
     {
       order.push_back(static_cast<int>(threadIdx.x));
-      unused = __shfl_up(unused, 1);
+      (void)__shfl_up(0.0f, 1);
     } });
   return order;
 }
@@ -441,6 +464,7 @@ int main()
   test_threads_at_different_shuffles_stop_the_block();
   test_out_of_bounds_accesses_are_reported_and_not_carried_out();
   test_shared_memory_is_shared_within_a_block_and_fresh_for_each_block();
+  test_shared_array_of_plain_floats_does_not_confuse_the_emulator();
   test_data_races_are_reported_under_every_schedule();
   test_blocks_touching_the_same_value_are_reported();
   test_uninitialised_values_are_followed();

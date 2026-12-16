@@ -240,6 +240,7 @@ WarpLaunchOutcome launch_emulated_kernel(const WarpLaunchSettings &settings, Mem
     }
   }
 
+  close_shared_memory_declaration();
   active_memory_checker = nullptr;
   return outcome;
 }

@@ -136,6 +136,11 @@ extern MemoryChecker *active_memory_checker;
 
 // Bookkeeping for `__shared__` declarations; see SharedMemoryDeclarationMarker.
 void open_shared_memory_declaration(const char *declaring_file, int declaring_line);
+// Ends a declaration that is still open. Called at the start of every block
+// and at the end of every launch, so that a marker whose array has no
+// TrackedFloat elements (a `__shared__` array of plain floats) can never make
+// TrackedFloat values that are created later look like shared memory.
+void close_shared_memory_declaration();
 void notice_default_constructed_value(const TrackedFloat *address);
 
 // "DTW.cpp:136" from a full path and a line number.

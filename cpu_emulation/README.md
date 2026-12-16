@@ -228,6 +228,7 @@ these relaxed, for the kernel only:
 | --- | --- | --- |
 | `-Wno-unknown-pragmas` | `Makefile`, for `kernel_under_test.cpp` | The kernel uses `#pragma unroll`, which only `hipcc` knows. |
 | `-Wunused-parameter` ignored | pragma around `#include "DTW.cpp"` | `num_entries` is never used; `query_batch` only in debug builds. (`src/Makefile` passes `-Wno-unused-parameter` too.) |
+| `-Wmaybe-uninitialized` ignored (g++ only) | same pragma | In the `float` instantiation `last_col_penalty_shuffled` is passed to `__shfl_down` before it is first assigned (line 239). The values turn out not to be used; the tracked run reports them as a note. |
 | `-fno-sanitize=bounds` | `Makefile`, sanitizer builds of `kernel_under_test.cpp` only | UBSan would abort at the known read past the end of `penalty_last_col`, which the emulator reports itself. Remove together with that expected failure. |
 
 ## Adding a shape, or reading a failure

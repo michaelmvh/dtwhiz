@@ -47,7 +47,7 @@ namespace FullDTW
   {
     // <<<grid_dim, block_dim, shared_mem, stream>>>
     // so, num_entries number of blocks per grid, and WARP_SIZE threads per block
-    DTW<idx_t, val_t><<<num_entries, WARP_SIZE, 0, stream>>>(
+    DTW<idx_t, val_t><<<static_cast<uint32_t>(num_entries), WARP_SIZE, 0, stream>>>(
         ref, query, dists, num_entries, device_last_row
 #ifdef HIP_DEBUG
         ,
@@ -58,6 +58,6 @@ namespace FullDTW
     return;
   }
 
-}; // namespace FullDTW
+} // namespace FullDTW
 
 #endif

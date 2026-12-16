@@ -35,9 +35,11 @@
 template <typename idx_t, typename val_t>
 __device__ __forceinline__ void
 compute_segment(val_t &query_val,
-                val_t (&ref)[SEGMENT_SIZE], val_t &penalty_left,
+                // penalty_left is not read when NO_REF_DEL is defined
+                val_t (&ref)[SEGMENT_SIZE], [[maybe_unused]] val_t &penalty_left,
                 val_t (&penalty_here)[SEGMENT_SIZE], val_t &penalty_diag,
-                val_t (&penalty_temp)[2], idxt query_batch
+                // query_batch is only read when HIP_DEBUG is defined
+                val_t (&penalty_temp)[2], [[maybe_unused]] idxt query_batch
 #ifdef HIP_DEBUG
                 ,
                 idxt &wave, const idx_t &thread_id, idx_t block_id, idxt ref_batch, float4 *debug_data
@@ -115,7 +117,8 @@ compute_segment(val_t &query_val,
 
 template <typename idx_t, typename val_t>
 __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
-                    idx_t num_entries, val_t *device_last_row
+                    // num_entries is never read, and device_last_row only when QUERY_BATCH > 1
+                    [[maybe_unused]] idx_t num_entries, [[maybe_unused]] val_t *device_last_row
 #ifdef HIP_DEBUG
                     ,
                     float4 *debug_data
@@ -123,8 +126,8 @@ __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
 )
 {
   // Indexing variables
-  const idx_t block_id = blockIdx.x;
-  const idx_t thread_id = threadIdx.x;
+  const idx_t block_id = static_cast<idx_t>(blockIdx.x);
+  const idx_t thread_id = static_cast<idx_t>(threadIdx.x);
 
   // Penalties
   val_t penalty_temp[2];

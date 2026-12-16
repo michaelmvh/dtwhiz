@@ -24,9 +24,6 @@ All rights reserved.
  # without an express license agreement from NVIDIA CORPORATION or
  # its affiliates is strictly prohibited.
  */
-#ifndef MAIN_PROG
-#define MAIN_PROG
-
 #include <hip/hip_runtime.h>
 #include <hip/hip_runtime_api.h>
 
@@ -264,7 +261,7 @@ int main(int argc, char **argv)
           device_query[stream_id],
           &host_query[(batch_id * STREAM_NUM * BLOCK_NUM * QUERY_LEN) +
                       (stream_id * BLOCK_NUM * QUERY_LEN)],
-          (sizeof(value_ht) * (QUERY_LEN * rds_in_stream + WARP_SIZE)),
+          (sizeof(value_ht) * static_cast<size_t>(QUERY_LEN * rds_in_stream + WARP_SIZE)),
           hipMemcpyHostToDevice, stream_var[stream_id]));
 
       // Launch the kernel
@@ -283,7 +280,7 @@ int main(int argc, char **argv)
       ASSERT(hipMemcpyAsync(
           &host_dist[(batch_id * STREAM_NUM * BLOCK_NUM) +
                      (stream_id * BLOCK_NUM)],
-          device_dist[stream_id], (sizeof(value_ht) * rds_in_stream),
+          device_dist[stream_id], (sizeof(value_ht) * static_cast<size_t>(rds_in_stream)),
           hipMemcpyDeviceToHost, stream_var[stream_id]));
 
 #ifdef HIP_DEBUG
@@ -291,7 +288,7 @@ int main(int argc, char **argv)
       ASSERT(hipMemcpyAsync(
           &host_debug_data[(stream_id * BLOCK_NUM * REF_LEN * QUERY_LEN)],
           d_debug_data[stream_id],
-          (sizeof(float4) * REF_LEN * QUERY_LEN * rds_in_stream),
+          (sizeof(float4) * REF_LEN * QUERY_LEN * static_cast<size_t>(rds_in_stream)),
           hipMemcpyDeviceToHost,
           stream_var[stream_id]));
       // 0));
@@ -310,7 +307,7 @@ int main(int argc, char **argv)
             << "DTW-score\n";
   for (index_t j = 0; j < NUM_READS; j++)
   {
-    printf("%ld\t%d\t%d\t%.7f\n", j, QUERY_LEN, REF_LEN, host_dist[j]);
+    printf("%ld\t%d\t%d\t%.7f\n", j, QUERY_LEN, REF_LEN, static_cast<double>(host_dist[j]));
   }
   TIMERSTOP(print_results)
 
@@ -360,5 +357,3 @@ int main(int argc, char **argv)
   std::cout << "Execution time: " << duration.count() << " ms" << std::endl;
   return 0;
 }
-
-#endif

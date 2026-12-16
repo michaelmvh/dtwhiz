@@ -20,6 +20,6 @@ inline void readQueriesFromBin(const std::string &data_file, value_t *queries)
 
   // Read the expected number of values
   size_t total_values = NUM_READS * QUERY_LEN;
-  queriesFile.read(reinterpret_cast<char *>(queries), total_values * sizeof(value_t));
+  queriesFile.read(reinterpret_cast<char *>(queries), static_cast<std::streamsize>(total_values * sizeof(value_t)));
 }
 #endif

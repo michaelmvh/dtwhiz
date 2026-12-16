@@ -70,6 +70,11 @@ inline void readQueriesFromTxt(const std::string &data_file, value_t *queries, s
     {
       continue;
     }
+    // One line more than expected: stop before storing it, it would be written past the end of queries
+    if (query_num >= number_of_reads)
+    {
+      throw std::runtime_error("Error: File '" + data_file + "' has more query lines than the expected NUM_READS=" + std::to_string(number_of_reads));
+    }
     // Read each line of space separated values
     std::stringstream line_stream(line);
     float value;
@@ -89,7 +94,7 @@ inline void readQueriesFromTxt(const std::string &data_file, value_t *queries, s
     query_num++;
   }
 
-  // Validate the number of query lines
+  // Validate the number of query lines (more than expected was caught above, so this means fewer)
   if (query_num != number_of_reads)
   {
     throw std::runtime_error("Error: Number of query lines found in file does not match the expected NUM_READS=" + std::to_string(number_of_reads));

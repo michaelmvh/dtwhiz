@@ -263,6 +263,19 @@ namespace
                                        "does not exist or cannot be opened"));
   }
 
+  // The buffer has room for exactly the expected reads, so a reader that stores a line
+  // beyond them writes outside the buffer, which the address sanitizer reports.
+  void testQueryTextReaderRejectsTooManyLines(const TemporaryDirectory &directory)
+  {
+    std::vector<value_t> queries(6, untouched);
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readQueriesFromTxt(directory.writeFile("queries.txt", "1 2 3\n4 5 6\n7 8 9\n"), queries.data(), 2, 3); },
+                                       "more query lines than the expected NUM_READS=2"));
+    CHECK(throwsRuntimeErrorMentioning([&]
+                                       { readQueriesFromTxt(directory.writeFile("queries.txt", "1 2 3\n4 5 6\n7 8 9\n1 2 3\n4 5 6\n7 8 9\n"), queries.data(), 2, 3); },
+                                       "more query lines than the expected NUM_READS=2"));
+  }
+
   // ~~~ Query binary reader ~~~
 
   void testQueryBinaryReader(const TemporaryDirectory &directory)
@@ -531,6 +544,7 @@ namespace
     const TemporaryDirectory directory_for_input_files;
     testReferenceTextReader(directory_for_input_files);
     testQueryTextReader(directory_for_input_files);
+    testQueryTextReaderRejectsTooManyLines(directory_for_input_files);
     testQueryBinaryReader(directory_for_input_files);
     testQueryBinaryReaderRejectsWrongFileSizes(directory_for_input_files);
 

@@ -1,0 +1,69 @@
+# Issues the CPU emulation tests are known to find in the kernel as it is now.
+#
+# Format:   <test id pattern>   <issue id>
+#
+# A test id is <shape>/<build variant>/<data set>; the pattern uses shell
+# wildcards (* ? [abc]) and must match the whole id. The list is strict in
+# both directions (see harness/check_results_against_expected_failures.cpp):
+#   * an issue that is not listed here fails the run;
+#   * a listed issue that does NOT occur fails the run too. So when you fix
+#     the kernel, delete or narrow the entry -- that is the point;
+#   * an entry that matches no test fails the run.
+#
+# Shape names read tiles<T>_batches<B>_segment<S>_batchsize<Q>_reads<N>:
+# T reference tiles (REF_BATCH), B query batches (QUERY_BATCH), SEGMENT_SIZE S,
+# QUERY_BATCH_SIZE Q, N reads. Line numbers below refer to src/include/DTW.cpp
+# as of the commit that added this file.
+
+
+# --- 1. Thread 0 reads past the end of penalty_last_col -------------------
+#
+# Every shape with more than one reference tile. In the wave loops of the
+# second and later tiles, thread 0 loads its next "left" value with
+#     penalty_left = penalty_last_col[wave];        (lines 380 and 482)
+# for wave up to NUM_WAVES = QUERY_BATCH_SIZE + 63, but the array has
+# QUERY_BATCH_SIZE elements. The 64 values read past the end are never used
+# (thread 0 has finished its rows by then), so results are unaffected, but on
+# a GPU this reads whatever follows the array in shared memory.
+tiles[235]_*    out_of_bounds_read/shared_memory
+
+
+# --- 2. dist[block] is read and written in the same step ------------------
+#
+# Every shape with at least 3 reference tiles and at least 2 query batches,
+# i.e. whenever the loop over the "middle" tiles runs with query_batch > 0.
+# dist[block_id] is used as scratch for the diagonal value that crosses a
+# tile boundary: thread 0 reads it (line 301) and, with no shuffle in between,
+# thread 63 overwrites it for the next tile (line 307). Whether thread 0 sees
+# the old value (correct) or the new one depends on which thread gets there
+# first. This entry is the race itself, which the emulator detects under
+# every schedule and for every data set.
+tiles[35]_batches[25]_*    data_race/dist
+
+
+# --- 3. ... and so the outputs depend on the thread order -----------------
+#
+# The visible consequence of 2. With threads run in ascending order every
+# test matches the reference exactly; with descending or random order thread
+# 0 of a middle tile uses the wrong diagonal value for its first row of each
+# query batch after the first. The listed tests are those where that wrong
+# value changes an output the test looks at.
+#
+# Builds that record the debug matrix see the wrong cell directly, whenever
+# the two candidate diagonal values differ (they do not for the all-ones spike
+# data).
+tiles[35]_batches[25]_*/debug/random_*    order_dependent
+
+# Without the debug matrix only the final distance is compared, and the wrong
+# cell usually does not lie on the best path. It changes the distance here:
+tiles3_batches2_segment2_batchsize576_reads2/default/random_*    order_dependent
+
+# With reference deletions forbidden (NO_REF_DEL), a cell can only be reached
+# if its query index is at least its reference index. The wrong diagonal
+# value therefore only matters in shapes where the first row of a later query
+# batch is that far down when it meets the first column of a middle tile.
+tiles3_batches2_segment2_batchsize576_reads2/no_ref_del/random_*          order_dependent
+tiles3_batches2_segment2_batchsize576_reads2/debug_no_ref_del/random_*    order_dependent
+tiles5_batches2_segment1_batchsize64_reads3/debug_no_ref_del/*            order_dependent
+tiles5_batches5_segment[1234]_batchsize64_reads3/debug_no_ref_del/*       order_dependent
+tiles5_batches5_segment1_batchsize64_reads3/no_ref_del/*                  order_dependent

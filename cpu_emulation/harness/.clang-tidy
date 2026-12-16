@@ -1,0 +1,8 @@
+# clang-tidy for the test harness of the CPU emulation: everything in ../../.clang-tidy,
+# with the exemptions below. The emulator itself (../emulator) has none.
+InheritParentConfig: true
+
+# -readability-magic-numbers: the tests are made of literal inputs and expected values
+#   (thread numbers, signal values, shapes), as in src/host_tests.
+Checks: >
+  -readability-magic-numbers

@@ -182,14 +182,11 @@ comment explaining it. The list is strict in both directions: an unlisted
 issue fails the run, and so does a listed issue that no longer occurs. When
 you fix the kernel, the run tells you which entries to delete.
 
-At the time of writing the list has three groups (details in the file):
+At the time of writing the list has two groups (details in the file):
 
-1. Every shape with more than one reference tile: thread 0 reads
-   `penalty_last_col[wave]` up to 64 elements past the end. The values are not
-   used.
-2. Every shape with at least 3 reference tiles and 2 query batches: thread 0
+1. Every shape with at least 3 reference tiles and 2 query batches: thread 0
    reads `dist[block_id]` and thread 63 writes it in the same step.
-3. The tests in which that race changes an output. In ascending thread order
+2. The tests in which that race changes an output. In ascending thread order
    every test matches the reference exactly.
 
 ## Limits: what this does not tell you about a real GPU
@@ -265,7 +262,6 @@ What remains relaxed:
 | --- | --- | --- |
 | `-Wno-unknown-pragmas` (g++ only) | `Makefile`, for `kernel_under_test.cpp` | The kernel uses `#pragma unroll`, which clang (and so `hipcc`) knows and g++ does not. |
 | `-Wfloat-equal` ignored for two functions | pragma in `emulator/tracked_float.cpp` | `operator==` and `operator!=` of `TrackedFloat` are the kernel's float comparisons, so they must compare floats. |
-| `-fno-sanitize=bounds` | `Makefile`, sanitizer builds of `kernel_under_test.cpp` only | UBSan would abort at the known read past the end of `penalty_last_col`, which the emulator reports itself. Remove together with that expected failure. |
 | `ASAN_OPTIONS=detect_stack_use_after_return=0` | `Makefile`, sanitizer runs | Not a relaxation for the kernel but for speed: that check gives each of the emulator's many short-lived stacks a large shadow stack. |
 
 ## Adding a shape, or reading a failure

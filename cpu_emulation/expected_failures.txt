@@ -17,19 +17,7 @@
 # as of the commit that added this file.
 
 
-# --- 1. Thread 0 reads past the end of penalty_last_col -------------------
-#
-# Every shape with more than one reference tile. In the wave loops of the
-# second and later tiles, thread 0 loads its next "left" value with
-#     penalty_left = penalty_last_col[wave];        (lines 380 and 482)
-# for wave up to NUM_WAVES = QUERY_BATCH_SIZE + 63, but the array has
-# QUERY_BATCH_SIZE elements. The 64 values read past the end are never used
-# (thread 0 has finished its rows by then), so results are unaffected, but on
-# a GPU this reads whatever follows the array in shared memory.
-tiles[235]_*    out_of_bounds_read/shared_memory
-
-
-# --- 2. dist[block] is read and written in the same step ------------------
+# --- 1. dist[block] is read and written in the same step ------------------
 #
 # Every shape with at least 3 reference tiles and at least 2 query batches,
 # i.e. whenever the loop over the "middle" tiles runs with query_batch > 0.
@@ -42,9 +30,9 @@ tiles[235]_*    out_of_bounds_read/shared_memory
 tiles[35]_batches[25]_*    data_race/dist
 
 
-# --- 3. ... and so the outputs depend on the thread order -----------------
+# --- 2. ... and so the outputs depend on the thread order -----------------
 #
-# The visible consequence of 2. With threads run in ascending order every
+# The visible consequence of 1. With threads run in ascending order every
 # test matches the reference exactly; with descending or random order thread
 # 0 of a middle tile uses the wrong diagonal value for its first row of each
 # query batch after the first. The listed tests are those where that wrong

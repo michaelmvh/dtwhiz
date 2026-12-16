@@ -449,7 +449,13 @@ namespace FullDTW
 
           new_query_val = __shfl_down(new_query_val, 1);
           penalty_left = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
-          if (thread_id == 0)
+          // Thread 0's left neighbour is the last column of the tile to the left. The row
+          // thread 0 computes on the next wave is row `wave`, and penalty_last_col has
+          // one entry per row.
+          // Special case: on wave QUERY_BATCH_SIZE and later there is no such row (thread 0
+          // has finished the batch), so nothing is read. Thread 0's penalty_left then keeps
+          // what the shuffle left in it, and is not used again in this tile.
+          if (thread_id == 0 && wave < QUERY_BATCH_SIZE)
           {
             penalty_left = penalty_last_col[wave];
           }
@@ -551,7 +557,13 @@ namespace FullDTW
         // Transfer border cell info
         // penalty_diag = penalty_left;
         penalty_left = __shfl_up(penalty_here[SEGMENT_SIZE - 1], 1);
-        if (thread_id == 0)
+        // Thread 0's left neighbour is the last column of the tile to the left. The row
+        // thread 0 computes on the next wave is row `wave`, and penalty_last_col has
+        // one entry per row.
+        // Special case: on wave QUERY_BATCH_SIZE and later there is no such row (thread 0
+        // has finished the batch), so nothing is read. Thread 0's penalty_left then keeps
+        // what the shuffle left in it, and is not used again in this tile.
+        if (thread_id == 0 && wave < QUERY_BATCH_SIZE)
         {
           penalty_left = penalty_last_col[wave];
         }

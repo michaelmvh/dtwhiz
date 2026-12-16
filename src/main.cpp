@@ -265,7 +265,7 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
 
       // Launch the kernel
       distances<value_t>(device_ref, device_query[stream_id],
-                         device_dist[stream_id], static_cast<int>(workload.read_count),
+                         device_dist[stream_id], workload.read_count,
                          stream_var[stream_id], device_last_row[stream_id]
 // MQ Debugging
 #ifdef HIP_DEBUG

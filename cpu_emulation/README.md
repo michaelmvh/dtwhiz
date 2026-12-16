@@ -52,7 +52,7 @@ with Apple clang on arm64 macOS and with g++ and clang++ on x86-64 Ubuntu
 ## The emulation model
 
 **Blocks and threads.** `DTW.hpp` launches the kernel as
-`DTW<<<num_entries, WARP_SIZE>>>`: one block per read, and each block is exactly
+`DTW<<<read_count, WARP_SIZE>>>`: one block per read, and each block is exactly
 one warp of 64 threads. The emulator runs the blocks one after another. For
 each block it creates 64 *logical threads*, each of which calls the real kernel
 function with its own `threadIdx.x`. The logical threads are fibers: each has

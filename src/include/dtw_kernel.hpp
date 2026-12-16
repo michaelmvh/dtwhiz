@@ -121,8 +121,8 @@ namespace FullDTW
 
   template <typename val_t>
   __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
-                      // num_entries is never read, and device_last_row only when QUERY_BATCH > 1
-                      [[maybe_unused]] int num_entries, [[maybe_unused]] val_t *device_last_row
+                      // device_last_row is only used when QUERY_BATCH > 1
+                      [[maybe_unused]] val_t *device_last_row
 #ifdef HIP_DEBUG
                       ,
                       float4 *debug_data

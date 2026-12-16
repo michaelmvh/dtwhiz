@@ -44,11 +44,11 @@ namespace
   // The real launch in DTW.hpp instantiates the kernel as DTW<val_t> with val_t = value_t
   // (float). Here it is also instantiated with TrackedFloat.
   void call_kernel_with_tracked_values(warp_emulator::TrackedFloat *ref, warp_emulator::TrackedFloat *query,
-                                       warp_emulator::TrackedFloat *dist, int num_entries,
+                                       warp_emulator::TrackedFloat *dist,
                                        warp_emulator::TrackedFloat *device_last_row,
                                        [[maybe_unused]] warp_emulator::EmulatedFloat4 *debug_data)
   {
-    FullDTW::DTW<warp_emulator::TrackedFloat>(ref, query, dist, num_entries, device_last_row
+    FullDTW::DTW<warp_emulator::TrackedFloat>(ref, query, dist, device_last_row
 #ifdef HIP_DEBUG
                                               ,
                                               debug_data
@@ -56,10 +56,10 @@ namespace
     );
   }
 
-  void call_kernel_with_plain_floats(float *ref, float *query, float *dist, int num_entries, float *device_last_row,
+  void call_kernel_with_plain_floats(float *ref, float *query, float *dist, float *device_last_row,
                                      [[maybe_unused]] warp_emulator::EmulatedFloat4 *debug_data)
   {
-    FullDTW::DTW<value_t>(ref, query, dist, num_entries, device_last_row
+    FullDTW::DTW<value_t>(ref, query, dist, device_last_row
 #ifdef HIP_DEBUG
                           ,
                           debug_data

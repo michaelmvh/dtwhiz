@@ -1,9 +1,9 @@
 """Helpers that build and run DTWax and compare its results with dtw-python."""
 
 import atexit
+import dataclasses
 import enum
 import functools
-import math
 import multiprocessing as mp
 import re
 import shutil
@@ -17,6 +17,9 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 from dtw import dtw
+
+import score_comparison
+from score_comparison import ComparisonMode
 
 # One signal as a test supplies it: a reference or a single query.
 type Signal = Sequence[float] | npt.NDArray[np.floating | np.integer]
@@ -45,9 +48,14 @@ FLOAT32_ROUND_TRIP_FORMAT = "{:.9g}"
 # The byte layout of a binary query file: little-endian 32-bit floats.
 BINARY_QUERY_DTYPE = np.dtype("<f4")
 
+# DTWax prints each score with seven decimal places (`%.7f`), so the printed
+# score can be half a unit of the seventh decimal away from the computed one.
+PRINTED_SCORE_ROUNDING = 0.5e-7
+
 # DTWax writes one `float4` per cost matrix cell: four 32-bit floats.
 FLOATS_PER_DEBUG_CELL = 4
 BYTES_PER_DEBUG_CELL = 16
+DEBUG_CHANNEL_NAMES = ("cost", "cost of the left neighbour", "cost above", "diagonal cost")
 
 
 class DTWaxError(RuntimeError):
@@ -61,6 +69,21 @@ class QueryFormat(enum.StrEnum):
     TEXT = "text"
     # Raw little-endian 32-bit floats, query after query, with no header.
     BINARY = "binary"
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class RunConfiguration:
+    """How one comparison of DTWax with dtw-python is built, run and judged."""
+
+    # There is deliberately no default: each test says how exact it expects DTWax to be.
+    comparison_mode: ComparisonMode
+    # How many reference values each GPU thread processes per step (SEGMENT_SIZE).
+    segment_size: int = 1
+    # How many query values are processed per pass over the reference (QUERY_BATCH_SIZE).
+    query_batch_size: int = 64
+    # A thorough run uses the debug build and compares every cost matrix cell as well.
+    thorough: bool = False
+    query_format: QueryFormat = QueryFormat.BINARY
 
 
 @functools.cache
@@ -81,40 +104,44 @@ def output_directory() -> Path:
     return OUTPUT_DIR
 
 
-def run_test(
-    reference: Signal,
-    queries: SignalBatch,
-    segment_size: int = 1,
-    *,
-    thorough: bool = False,
-    query_format: QueryFormat = QueryFormat.BINARY,
-) -> bool:
+def run_test(reference: Signal, queries: SignalBatch, configuration: RunConfiguration) -> bool:
     """Run DTWax and dtw-python on the same signals and report whether they agree."""
+    query_format = configuration.query_format
     ref_data_file, queries_data_file = write_data(reference, queries, query_format)
     # dtw-python is given what the files hold, which is what DTWax will read.
     reference_in_file = read_reference_data(ref_data_file)
     queries_in_file = read_query_data(queries_data_file, query_format, query_len=len(queries[0]))
+    num_queries, query_len = queries_in_file.shape
+    ref_len = len(reference_in_file)
+    if configuration.comparison_mode is ComparisonMode.EXACT:
+        score_comparison.require_exact_arithmetic(reference_in_file, queries_in_file)
+
     dtwax_scores, dtwax_stdout = launch_DTWax(
         ref_data_file,
         queries_data_file,
-        len(reference),
-        len(queries[0]),
-        len(queries),
-        segment_size,
-        thorough=thorough,
+        ref_len,
+        query_len,
+        num_queries,
+        configuration.segment_size,
+        configuration.query_batch_size,
+        thorough=configuration.thorough,
         query_format=query_format,
     )
-    if thorough:
+    if configuration.thorough:
         python_scores_and_cost_matrices = launch_python_dtw_with_cost_matrices(
             reference_in_file, queries_in_file
         )
-        dtwax_matrices = process_stdout(dtwax_stdout, len(reference), len(queries[0]), len(queries))
+        dtwax_matrices = process_stdout(dtwax_stdout, ref_len, query_len, num_queries)
         dtwax_scores_and_cost_matrices = list(zip(dtwax_scores, dtwax_matrices, strict=True))
         return compare_scores_and_matrices(
-            dtwax_scores_and_cost_matrices, python_scores_and_cost_matrices
+            dtwax_scores_and_cost_matrices,
+            python_scores_and_cost_matrices,
+            configuration.comparison_mode,
         )
     python_scores = launch_python_dtw(reference_in_file, queries_in_file)
-    return compare_scores(dtwax_scores, python_scores)
+    return compare_scores(
+        dtwax_scores, python_scores, query_len, ref_len, configuration.comparison_mode
+    )
 
 
 def read_debug_matrix(
@@ -350,7 +377,7 @@ def launch_DTWax(  # noqa: N802, PLR0913, PLR0917
     return scores, dtwax_stdout
 
 
-def launch_python_dtw(reference: Float32Signal, queries: Float32SignalBatch) -> list[np.float32]:
+def launch_python_dtw(reference: Float32Signal, queries: Float32SignalBatch) -> list[float]:
     """Score every query against the reference with dtw-python."""
     print("Running dtw-python", end="\r")
     start_time = time.perf_counter()
@@ -362,7 +389,7 @@ def launch_python_dtw(reference: Float32Signal, queries: Float32SignalBatch) -> 
 
 def launch_python_dtw_with_cost_matrices(
     reference: Float32Signal, queries: Float32SignalBatch
-) -> list[tuple[np.float32, PythonCostMatrix]]:
+) -> list[tuple[float, PythonCostMatrix]]:
     """Like `launch_python_dtw`, but also return each query's cost matrix."""
     print("Running dtw-python", end="\r")
     start_time = time.perf_counter()
@@ -374,22 +401,25 @@ def launch_python_dtw_with_cost_matrices(
     return python_scores_and_cost_matrices
 
 
-def python_dtw_score(reference: Signal, query: Signal) -> np.float32:
-    """Return the dtw-python score of one query against the reference."""
-    distance = dtw(
-        reference, query, step_pattern="symmetric1", dist_method="sqeuclidean", distance_only=True
-    ).distance
-    return np.float32(distance)  # match the 32-bit float precision of DTWax
+def python_dtw_score(reference: Signal, query: Signal) -> float:
+    """Return the dtw-python score of one query against the reference, in 64-bit precision."""
+    return float(
+        dtw(
+            query,
+            reference,
+            step_pattern="symmetric1",
+            dist_method="sqeuclidean",
+            distance_only=True,
+        ).distance
+    )
 
 
-def python_dtw_score_matrix(
-    reference: Signal, query: Signal
-) -> tuple[np.float32, PythonCostMatrix]:
+def python_dtw_score_matrix(reference: Signal, query: Signal) -> tuple[float, PythonCostMatrix]:
     """Return the dtw-python score and cost matrix of one query against the reference."""
     alignment = dtw(
         query, reference, step_pattern="symmetric1", dist_method="sqeuclidean", keep_internals=True
     )
-    return np.float32(alignment.distance), alignment.costMatrix
+    return float(alignment.distance), alignment.costMatrix
 
 
 def get_all_python_costs(python_costs: PythonCostMatrix) -> PythonCostMatrix:
@@ -412,17 +442,17 @@ def get_all_python_costs(python_costs: PythonCostMatrix) -> PythonCostMatrix:
 
 def compare_scores_and_matrices(
     dtwax_results: list[tuple[float, DebugCostMatrices]],
-    python_results: list[tuple[np.float32, PythonCostMatrix]],
+    python_results: list[tuple[float, PythonCostMatrix]],
+    comparison_mode: ComparisonMode,
 ) -> bool:
     """Report whether every query's DTWax score and cost matrices match dtw-python's."""
-    print("Analyzing results (scores and cost matrices)")
-    python_results_with_all_costs = [
-        (score, get_all_python_costs(matrix)) for score, matrix in python_results
-    ]
+    print(f"Analyzing results (scores and cost matrices, {comparison_mode.value})")
     comparisons = [
-        compare_score_and_matrix(dtwax_result, python_result)
-        for dtwax_result, python_result in zip(
-            dtwax_results, python_results_with_all_costs, strict=True
+        compare_score_and_matrix(
+            dtwax_result, (python_score, get_all_python_costs(python_matrix)), comparison_mode
+        )
+        for dtwax_result, (python_score, python_matrix) in zip(
+            dtwax_results, python_results, strict=True
         )
     ]
 
@@ -434,13 +464,39 @@ def compare_scores_and_matrices(
     return all(comparisons)
 
 
-def compare_scores(dtwax_scores: list[float], python_scores: list[np.float32]) -> bool:
+def scores_agree(
+    dtwax_scores: Sequence[float],
+    python_scores: Sequence[float],
+    query_len: int,
+    ref_len: int,
+    comparison_mode: ComparisonMode,
+) -> npt.NDArray[np.bool_]:
+    """Report, per query, whether the score DTWax printed agrees with dtw-python's."""
+    return score_comparison.values_agree(
+        np.array(dtwax_scores, dtype=np.float64),
+        np.array(python_scores, dtype=np.float64),
+        score_comparison.num_path_cells_to_final_cell(query_len, ref_len),
+        comparison_mode,
+        absolute_tolerance=PRINTED_SCORE_ROUNDING,
+    )
+
+
+def compare_scores(
+    dtwax_scores: list[float],
+    python_scores: list[float],
+    query_len: int,
+    ref_len: int,
+    comparison_mode: ComparisonMode,
+) -> bool:
     """Report whether every DTWax score matches the dtw-python score of the same query."""
-    print("Analyzing results (just the scores)")
+    print(f"Analyzing results (just the scores, {comparison_mode.value})")
+    if len(dtwax_scores) != len(python_scores):
+        message = f"DTWax printed {len(dtwax_scores)} scores for {len(python_scores)} queries."
+        raise DTWaxError(message)
+    agreements = scores_agree(dtwax_scores, python_scores, query_len, ref_len, comparison_mode)
     mismatches = [
-        (dtwax_score, python_score)
-        for dtwax_score, python_score in zip(dtwax_scores, python_scores, strict=True)
-        if not compare_score(dtwax_score, python_score)
+        (query_number, dtwax_scores[query_number], python_scores[query_number])
+        for query_number in np.flatnonzero(~agreements).tolist()
     ]
 
     if len(mismatches) == 0:
@@ -448,56 +504,65 @@ def compare_scores(dtwax_scores: list[float], python_scores: list[np.float32]) -
     else:
         print("\033[91mTest failed.\033[0m")  # prints in red
         print(f"\tMismatched scores: {len(mismatches)}/{len(dtwax_scores)}")
-        for dtwax_score, python_score in mismatches:
-            print(f"DTWAX: {dtwax_score}, Python: {python_score}")
+        for query_number, dtwax_score, python_score in mismatches:
+            print(f"Query {query_number}: DTWax {dtwax_score!r}, Python {python_score!r}")
 
     return len(mismatches) == 0
 
 
-# TODO(test-harness-repair): the tolerance is absolute, so it is far stricter
-# for large scores than for small ones.
-def compare_score(
-    score_a: float | np.floating, score_b: float | np.floating, tolerance: float = 1e-3
-) -> bool:
-    """Report whether two scores are equal within an absolute tolerance."""
-    return math.isclose(score_a, score_b, abs_tol=tolerance)
-
-
 def compare_matrix(
-    matrix_a: npt.NDArray[np.floating], matrix_b: npt.NDArray[np.floating], tolerance: float = 1e-3
+    dtwax_matrix: npt.NDArray[np.float32],
+    python_matrix: npt.NDArray[np.float64],
+    comparison_mode: ComparisonMode,
+    channel_name: str,
 ) -> bool:
-    """Report whether two matrices are equal cell by cell within an absolute tolerance."""
-    mismatched_indices = [
-        (i, j)
-        for i, (row_a, row_b) in enumerate(zip(matrix_a, matrix_b, strict=True))
-        for j, (a, b) in enumerate(zip(row_a, row_b, strict=True))
-        if not compare_score(a, b, tolerance)
-    ]
+    """Report whether two matrices, indexed as [query index, reference index], agree cell by cell.
 
-    if len(mismatched_indices) > 0:
-        print("Mismatched indices:", mismatched_indices[:10])
-    num_cells = len(matrix_a) * len(matrix_a[0])
-    print(
-        f"Found {len(mismatched_indices)}/{num_cells} "
-        f"({len(mismatched_indices) / num_cells:.2%}) elements didn't match"
+    A cell's tolerance comes from the longest warping path to that cell. The
+    neighbour matrices (left, top, diagonal) hold costs of cells with shorter
+    paths, so the same tolerance is valid for them, if slightly generous.
+    """
+    query_len, ref_len = python_matrix.shape
+    agreements = score_comparison.values_agree(
+        dtwax_matrix,
+        python_matrix,
+        score_comparison.num_path_cells_to_each_cell(query_len, ref_len),
+        comparison_mode,
     )
-    return len(mismatched_indices) == 0
+    mismatched_cells = np.argwhere(~agreements)
+    if len(mismatched_cells) > 0:
+        print(
+            f"{channel_name}: {len(mismatched_cells)}/{agreements.size} "
+            f"({len(mismatched_cells) / agreements.size:.2%}) cells did not match. "
+            "First mismatches as (query index, reference index): "
+            f"{[tuple(cell) for cell in mismatched_cells[:10].tolist()]}"
+        )
+    return len(mismatched_cells) == 0
 
 
 def compare_score_and_matrix(
     dtwax_result: tuple[float, DebugCostMatrices],
-    python_result: tuple[np.float32, PythonCostMatrix],
+    python_result: tuple[float, PythonCostMatrix],
+    comparison_mode: ComparisonMode,
 ) -> bool:
-    """Report whether one query's DTWax score and four cost matrices match dtw-python's."""
+    """Report whether one query's DTWax score and four cost matrices match dtw-python's.
+
+    Both sets of matrices are indexed as [query index, reference index, channel].
+    """
     dtwax_score, dtwax_matrices = dtwax_result
     python_score, python_matrices = python_result
-    scores_match = compare_score(dtwax_score, python_score)
-    print(f"score {dtwax_score} and score {python_score} match: {scores_match}")
-    costs_match = compare_matrix(dtwax_matrices[:, :, 0], python_matrices[:, :, 0])
-    costs_left_match = compare_matrix(dtwax_matrices[:, :, 1], python_matrices[:, :, 1])
-    costs_top_match = compare_matrix(dtwax_matrices[:, :, 2], python_matrices[:, :, 2])
-    costs_diag_match = compare_matrix(dtwax_matrices[:, :, 3], python_matrices[:, :, 3])
-    matrices_match = costs_match and costs_left_match and costs_top_match and costs_diag_match
-    print(f"matrices match: {matrices_match}")
-
-    return scores_match and matrices_match
+    query_len, ref_len, _num_channels = python_matrices.shape
+    scores_match = bool(
+        scores_agree([dtwax_score], [python_score], query_len, ref_len, comparison_mode)[0]
+    )
+    if not scores_match:
+        print(f"DTWax score {dtwax_score!r} does not match Python score {python_score!r}")
+    # Every channel is compared, without stopping at the first that differs,
+    # so that the report names all of them.
+    channels_match = [
+        compare_matrix(
+            dtwax_matrices[:, :, channel], python_matrices[:, :, channel], comparison_mode, name
+        )
+        for channel, name in enumerate(DEBUG_CHANNEL_NAMES)
+    ]
+    return scores_match and all(channels_match)

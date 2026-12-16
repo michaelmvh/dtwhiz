@@ -182,8 +182,11 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   std::cout << std::endl;
 #endif
 
-  // Transfer this re-arranged reference onto the GPU device
-  ASSERT(hipMemcpyAsync(
+  // Transfer this re-arranged reference onto the GPU device.
+  // This copy is synchronous on purpose: it has finished when the call returns, so
+  // host_ref may be freed right below, and every kernel launched later sees the
+  // whole reference no matter which stream it runs on.
+  ASSERT(hipMemcpy(
       device_ref,
       &host_ref[0],
       sizeof(value_ht) * REF_LEN, hipMemcpyHostToDevice));

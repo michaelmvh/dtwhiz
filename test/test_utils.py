@@ -7,11 +7,12 @@ import functools
 import multiprocessing as mp
 import pickle
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -40,9 +41,27 @@ type PythonCostMatrix = npt.NDArray[np.float64]
 type DebugCostMatrices = npt.NDArray[np.float32]
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+REPOSITORY_ROOT = SCRIPT_DIR.parent
 # The one place where the harness saves anything meant to be looked at later,
 # such as plots. It is created on demand and ignored by git.
 OUTPUT_DIR = SCRIPT_DIR / "test_output"
+
+# Environment variables that replace the commands that build and run DTWax.
+# Each holds a command line, split like a shell would split it. They exist so
+# that the harness itself can be tested against a stand-in on a machine
+# without a GPU; results obtained that way say nothing about DTWax.
+BUILD_COMMAND_VARIABLE = "DTWAX_BUILD_COMMAND"
+RUN_COMMAND_VARIABLE = "DTWAX_RUN_COMMAND"
+DEBUG_RUN_COMMAND_VARIABLE = "DTWAX_DEBUG_RUN_COMMAND"
+
+# The debug build writes its cost matrices into this directory, relative to
+# the directory it is run in, and does not create it.
+DEBUG_OUTPUT_DIRECTORY_NAME = "debug_output"
+
+# Below this many cost matrix cells in total, dtw-python scores the queries
+# one after the other: starting worker processes would take longer than the
+# work. One 2560 x 320 matrix (819,200 cells) takes about 16 ms.
+MIN_CELLS_WORTH_A_PROCESS_POOL = 200_000_000
 
 # Nine significant digits are enough to write any 32-bit float as decimal text
 # and read back exactly the same 32-bit float.
@@ -96,6 +115,73 @@ class QueryFormat(enum.StrEnum):
     TEXT = "text"
     # Raw little-endian 32-bit floats, query after query, with no header.
     BINARY = "binary"
+
+
+@dataclasses.dataclass(frozen=True)
+class DTWaxToolchain:
+    """The commands that build and run DTWax, each as a program and its first arguments.
+
+    The harness appends the shape arguments to the build command, and the data
+    files and query format to a run command.
+    """
+
+    build_command: tuple[str, ...]
+    # Runs the binary of the normal build.
+    run_command: tuple[str, ...]
+    # Runs the binary of the debug build, which also writes every cost matrix.
+    debug_run_command: tuple[str, ...]
+
+    @property
+    def is_real_dtwax(self) -> bool:
+        """Whether these are the repository's own build script and binaries."""
+        return self == REAL_DTWAX_TOOLCHAIN
+
+
+REAL_DTWAX_TOOLCHAIN = DTWaxToolchain(
+    build_command=(str(REPOSITORY_ROOT / "build" / "build_DTWax_v2.sh"),),
+    run_command=(str(REPOSITORY_ROOT / "src" / "main"),),
+    debug_run_command=(str(REPOSITORY_ROOT / "src" / "main_debug"),),
+)
+
+
+def toolchain_from_environment(environment: Mapping[str, str]) -> DTWaxToolchain:
+    """Return the real toolchain, with each command that the environment replaces replaced."""
+
+    def command(variable: str, real_command: tuple[str, ...]) -> tuple[str, ...]:
+        if variable not in environment:
+            return real_command
+        replacement = tuple(shlex.split(environment[variable]))
+        if not replacement:
+            message = f"The environment variable {variable} is set but holds no command."
+            raise ValueError(message)
+        return replacement
+
+    return DTWaxToolchain(
+        build_command=command(BUILD_COMMAND_VARIABLE, REAL_DTWAX_TOOLCHAIN.build_command),
+        run_command=command(RUN_COMMAND_VARIABLE, REAL_DTWAX_TOOLCHAIN.run_command),
+        debug_run_command=command(
+            DEBUG_RUN_COMMAND_VARIABLE, REAL_DTWAX_TOOLCHAIN.debug_run_command
+        ),
+    )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class HarnessSettings:
+    """What is the same for every test of one run of the harness."""
+
+    toolchain: DTWaxToolchain = REAL_DTWAX_TOOLCHAIN
+    # Where plots and other kept output go. Created on demand.
+    output_directory: Path = OUTPUT_DIR
+
+
+@dataclasses.dataclass(frozen=True)
+class DataFiles:
+    """The two input files of one DTWax run."""
+
+    # Always one line of text.
+    reference_file: Path
+    query_file: Path
+    query_format: QueryFormat
 
 
 @dataclasses.dataclass(frozen=True)
@@ -190,13 +276,18 @@ def scratch_directory() -> Path:
     return directory
 
 
-def output_directory() -> Path:
+def output_directory(settings: HarnessSettings) -> Path:
     """Return the directory for plots and other kept output, creating it if needed."""
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    return OUTPUT_DIR
+    settings.output_directory.mkdir(parents=True, exist_ok=True)
+    return settings.output_directory
 
 
-def run_test(reference: Signal, queries: SignalBatch, configuration: RunConfiguration) -> bool:
+def run_test(
+    reference: Signal,
+    queries: SignalBatch,
+    configuration: RunConfiguration,
+    settings: HarnessSettings,
+) -> bool:
     """Run DTWax and dtw-python on the same signals and report whether they agree."""
     shape = DataShape(
         ref_len=len(reference),
@@ -207,21 +298,14 @@ def run_test(reference: Signal, queries: SignalBatch, configuration: RunConfigur
     )
     # Checked before anything is written or built, so a bad shape costs nothing.
     validate_data_shape(shape)
-    query_format = configuration.query_format
-    ref_data_file, queries_data_file = write_data(reference, queries, query_format)
+    data_files = write_data(reference, queries, configuration.query_format)
     # dtw-python is given what the files hold, which is what DTWax will read.
-    reference_in_file = read_reference_data(ref_data_file)
-    queries_in_file = read_query_data(queries_data_file, query_format, shape.query_len)
-    ref_len, query_len, _num_queries = shape.ref_len, shape.query_len, shape.num_queries
+    reference_in_file, queries_in_file = read_data(data_files, shape.query_len)
     if configuration.comparison_mode is ComparisonMode.EXACT:
         score_comparison.require_exact_arithmetic(reference_in_file, queries_in_file)
 
     dtwax_output = launch_DTWax(
-        ref_data_file,
-        queries_data_file,
-        shape,
-        thorough=configuration.thorough,
-        query_format=query_format,
+        data_files, shape, settings.toolchain, thorough=configuration.thorough
     )
     if configuration.thorough:
         python_scores_and_cost_matrices = launch_python_dtw_with_cost_matrices(
@@ -236,7 +320,11 @@ def run_test(reference: Signal, queries: SignalBatch, configuration: RunConfigur
         )
     python_scores = launch_python_dtw(reference_in_file, queries_in_file)
     return compare_scores(
-        dtwax_output.scores, python_scores, query_len, ref_len, configuration.comparison_mode
+        dtwax_output.scores,
+        python_scores,
+        shape.query_len,
+        shape.ref_len,
+        configuration.comparison_mode,
     )
 
 
@@ -429,18 +517,27 @@ def read_query_data(
     return values.reshape(-1, query_len)
 
 
-def write_data(
-    reference: Signal, queries: SignalBatch, query_format: QueryFormat
-) -> tuple[Path, Path]:
-    """Write the reference and the queries to temporary files and return both paths.
+def write_data(reference: Signal, queries: SignalBatch, query_format: QueryFormat) -> DataFiles:
+    """Write the reference and the queries to temporary files and return where they are.
 
     Each call overwrites the files of the previous one.
     """
-    ref_data_file = scratch_directory() / "reference.data"
-    write_reference_data(reference, ref_data_file)
-    query_data_file = scratch_directory() / "queries.data"
-    write_query_data(queries, query_data_file, query_format)
-    return ref_data_file, query_data_file
+    data_files = DataFiles(
+        reference_file=scratch_directory() / "reference.data",
+        query_file=scratch_directory() / "queries.data",
+        query_format=query_format,
+    )
+    write_reference_data(reference, data_files.reference_file)
+    write_query_data(queries, data_files.query_file, query_format)
+    return data_files
+
+
+def read_data(data_files: DataFiles, query_len: int) -> tuple[Float32Signal, Float32SignalBatch]:
+    """Read both input files back as the 32-bit floats that DTWax reads from them."""
+    return (
+        read_reference_data(data_files.reference_file),
+        read_query_data(data_files.query_file, data_files.query_format, query_len),
+    )
 
 
 def load_protein_templates(bucket_file: Path) -> list[list[float]]:
@@ -459,14 +556,36 @@ def load_protein_templates(bucket_file: Path) -> list[list[float]]:
     return [list(record[2]) for record in pickled_records]
 
 
+def _run_command(command: Sequence[str], description: str, working_directory: Path) -> str:
+    """Run one command of the toolchain and return what it printed to standard output.
+
+    Raises DTWaxError, with the command's error output, if it cannot be
+    started or ends with a non-zero exit code.
+    """
+    try:
+        # The command comes from the toolchain: this repository's own build
+        # script and binary, or what the person running the harness put in
+        # the environment variables above.
+        result = subprocess.run(  # noqa: S603
+            command, capture_output=True, text=True, check=True, cwd=working_directory
+        )
+    except subprocess.CalledProcessError as error:
+        message = (
+            f"{description} failed with exit code {error.returncode}. "
+            f"Command: {shlex.join(command)}\nstderr:\n{error.stderr.strip()}"
+        )
+        raise DTWaxError(message) from error
+    except OSError as error:
+        # Special case: the program does not exist or is not executable, for
+        # example a binary that the build did not produce.
+        message = f"{description} could not be started ({error}). Command: {shlex.join(command)}"
+        raise DTWaxError(message) from error
+    return result.stdout
+
+
 # The name matches the DTWax binary's own spelling.
 def launch_DTWax(  # noqa: N802
-    ref_data_file: Path,
-    queries_data_file: Path,
-    shape: DataShape,
-    *,
-    thorough: bool = False,
-    query_format: QueryFormat,
+    data_files: DataFiles, shape: DataShape, toolchain: DTWaxToolchain, *, thorough: bool = False
 ) -> DTWaxOutput:
     """Build DTWax for the given data shape, run it, and return what it printed.
 
@@ -475,9 +594,8 @@ def launch_DTWax(  # noqa: N802
     and DTWaxError if the build or the run fails or the output is not as expected.
     """
     validate_data_shape(shape)
-    build_script = SCRIPT_DIR.parent / "build" / "build_DTWax_v2.sh"
     build_command = [
-        str(build_script),
+        *toolchain.build_command,
         "-ref_len",
         str(shape.ref_len),
         "-query_len",
@@ -491,55 +609,58 @@ def launch_DTWax(  # noqa: N802
     ]
     if thorough:
         build_command.append("-debug")
-        main_executable = SCRIPT_DIR.parent / "src" / "main_debug"
-    else:
-        main_executable = SCRIPT_DIR.parent / "src" / "main"
+    # The query file's format is always stated and never left to the binary's default.
+    run_command = [
+        *(toolchain.debug_run_command if thorough else toolchain.run_command),
+        str(data_files.reference_file),
+        str(data_files.query_file),
+        "--query-format",
+        data_files.query_format.value,
+    ]
+    # DTWax runs in the scratch directory, so that the debug file it writes
+    # relative to its working directory stays out of the source tree.
+    run_directory = scratch_directory()
+    (run_directory / DEBUG_OUTPUT_DIRECTORY_NAME).mkdir(exist_ok=True)
 
     print("Building DTWax", end="\r")
     start_time = time.perf_counter()
-    try:
-        # The command is this repository's own build script with numeric arguments.
-        subprocess.run(  # noqa: S603
-            build_command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, check=True
-        )
-    except subprocess.CalledProcessError as error:
-        message = f"Building DTWax failed. stderr:\n{error.stderr.strip()}"
-        raise DTWaxError(message) from error
+    _run_command(build_command, "Building DTWax", run_directory)
     print(f"DTWax built in {(time.perf_counter() - start_time) * 1000:.2f} ms")
 
     print("Running DTWax  ")
     start_time = time.perf_counter()
-    try:
-        # The command is the binary built above with two data file paths and
-        # the query file's format, which is always stated and never left to
-        # the binary's default.
-        result = subprocess.run(  # noqa: S603
-            [
-                str(main_executable),
-                str(ref_data_file),
-                str(queries_data_file),
-                "--query-format",
-                query_format.value,
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-    except subprocess.CalledProcessError as error:
-        message = f"Running DTWax failed. stderr:\n{error.stderr.strip()}"
-        raise DTWaxError(message) from error
-
+    stdout = _run_command(run_command, "Running DTWax", run_directory)
     print(f"DTWax ran in {(time.perf_counter() - start_time) * 1000:.2f} ms")
 
-    return parse_dtwax_stdout(result.stdout, shape)
+    dtwax_output = parse_dtwax_stdout(stdout, shape)
+    if dtwax_output.debug_matrix_file is None:
+        return dtwax_output
+    # DTWax prints the debug file's name relative to the directory it ran in.
+    return dataclasses.replace(
+        dtwax_output, debug_matrix_file=run_directory / dtwax_output.debug_matrix_file
+    )
+
+
+def _map_over_queries[Result](
+    score_one_query: Callable[[Float32Signal], Result],
+    reference: Float32Signal,
+    queries: Float32SignalBatch,
+) -> list[Result]:
+    """Apply a dtw-python function to every query, in parallel if the work is large enough."""
+    num_cells = queries.size * len(reference)
+    if num_cells < MIN_CELLS_WORTH_A_PROCESS_POOL:
+        return [score_one_query(query) for query in queries]
+    with mp.Pool(processes=min(len(queries), mp.cpu_count())) as pool:
+        return pool.map(score_one_query, list(queries))
 
 
 def launch_python_dtw(reference: Float32Signal, queries: Float32SignalBatch) -> list[float]:
     """Score every query against the reference with dtw-python."""
     print("Running dtw-python", end="\r")
     start_time = time.perf_counter()
-    with mp.Pool(processes=min(len(queries), mp.cpu_count())) as pool:
-        python_scores = pool.map(functools.partial(python_dtw_score, reference), list(queries))
+    python_scores = _map_over_queries(
+        functools.partial(python_dtw_score, reference), reference, queries
+    )
     print(f"dtw-python ran in {(time.perf_counter() - start_time) * 1000:.2f} ms")
     return python_scores
 
@@ -550,10 +671,9 @@ def launch_python_dtw_with_cost_matrices(
     """Like `launch_python_dtw`, but also return each query's cost matrix."""
     print("Running dtw-python", end="\r")
     start_time = time.perf_counter()
-    with mp.Pool(processes=min(len(queries), mp.cpu_count())) as pool:
-        python_scores_and_cost_matrices = pool.map(
-            functools.partial(python_dtw_score_matrix, reference), list(queries)
-        )
+    python_scores_and_cost_matrices = _map_over_queries(
+        functools.partial(python_dtw_score_matrix, reference), reference, queries
+    )
     print(f"dtw-python ran in {(time.perf_counter() - start_time) * 1000:.2f} ms")
     return python_scores_and_cost_matrices
 

@@ -9,14 +9,16 @@ python run_tests.py --all           run every test
 import argparse
 import dataclasses
 import enum
+import os
 import sys
 from typing import TYPE_CHECKING
 
 import test_utils
 import tests
+from test_utils import HarnessSettings
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from test_registry import HarnessTestFunction, RegisteredTest
 
@@ -108,7 +110,7 @@ def print_test_list(registered_tests: Sequence[RegisteredTest]) -> None:
         print(f"{test.name:<{name_width}}  {marker}  {test.summary}")
 
 
-def run_one_test(test: HarnessTestFunction) -> HarnessTestOutcome:
+def run_one_test(test: HarnessTestFunction, settings: HarnessSettings) -> HarnessTestOutcome:
     """Run one test and turn what happened into an outcome.
 
     Only the harness's own error types are turned into outcomes. Any other
@@ -116,7 +118,7 @@ def run_one_test(test: HarnessTestFunction) -> HarnessTestOutcome:
     whole run with a traceback and a non-zero exit code.
     """
     try:
-        test_passed = test()
+        test_passed = test(settings)
     except test_utils.PrerequisiteMissingError as error:
         return HarnessTestOutcome(test.__name__, OutcomeStatus.SKIPPED, str(error))
     except (test_utils.DTWaxError, test_utils.InvalidShapeError) as error:
@@ -130,14 +132,16 @@ def run_one_test(test: HarnessTestFunction) -> HarnessTestOutcome:
     )
 
 
-def run_tests(tests_to_run: Sequence[HarnessTestFunction]) -> list[HarnessTestOutcome]:
+def run_tests(
+    tests_to_run: Sequence[HarnessTestFunction], settings: HarnessSettings
+) -> list[HarnessTestOutcome]:
     """Run the tests one after the other and return one outcome for each."""
     outcomes: list[HarnessTestOutcome] = []
     for test_number, test in enumerate(tests_to_run, start=1):
         print("~~~~~~~~")
         print(f"Test {test_number}: {test.__name__}")
         print("~~~~~~~~")
-        outcome = run_one_test(test)
+        outcome = run_one_test(test, settings)
         print(f"{test.__name__} {outcome.status.value}" + _reason_suffix(outcome))
         print("\n\n")
         outcomes.append(outcome)
@@ -151,6 +155,16 @@ def _reason_suffix(outcome: HarnessTestOutcome) -> str:
 def count_outcomes(outcomes: Sequence[HarnessTestOutcome], status: OutcomeStatus) -> int:
     """Return how many of the outcomes have the given status."""
     return sum(outcome.status is status for outcome in outcomes)
+
+
+def print_stand_in_warning(toolchain: test_utils.DTWaxToolchain) -> None:
+    """Say, impossible to overlook, that the results are not about the repository's DTWax."""
+    print(
+        f"{YELLOW}WARNING: this run does NOT build and run the repository's DTWax. "
+        f"The environment variables {test_utils.BUILD_COMMAND_VARIABLE}, "
+        f"{test_utils.RUN_COMMAND_VARIABLE} or {test_utils.DEBUG_RUN_COMMAND_VARIABLE} "
+        f"replace its commands:\n{toolchain}{END_COLOUR}"
+    )
 
 
 def print_summary(outcomes: Sequence[HarnessTestOutcome]) -> None:
@@ -196,6 +210,7 @@ def exit_code_for(outcomes: Sequence[HarnessTestOutcome]) -> int:
 def main(
     arguments: Sequence[str] | None = None,
     registered_tests: Sequence[RegisteredTest] = tests.REGISTRY.tests,
+    environment: Mapping[str, str] = os.environ,
 ) -> int:
     """Run the tests that the command line selects, print the summary, return the exit code.
 
@@ -213,11 +228,17 @@ def main(
             run_all_tests=options.run_all_tests,
             registered_tests=registered_tests,
         )
+        settings = HarnessSettings(toolchain=test_utils.toolchain_from_environment(environment))
     except ValueError as error:
         parser.error(str(error))
 
-    outcomes = run_tests([test.function for test in selected_tests])
+    if not settings.toolchain.is_real_dtwax:
+        print_stand_in_warning(settings.toolchain)
+    outcomes = run_tests([test.function for test in selected_tests], settings)
     print_summary(outcomes)
+    if not settings.toolchain.is_real_dtwax:
+        # Repeated after the summary, which is the part that gets read.
+        print_stand_in_warning(settings.toolchain)
     return exit_code_for(outcomes)
 
 

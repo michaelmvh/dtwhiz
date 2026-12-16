@@ -6,9 +6,11 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from test_utils import HarnessSettings
+
 
 class HarnessTestFunction(Protocol):
-    """A test: a named function that takes no arguments and returns whether it passed.
+    """A test: a named function that takes the run's settings and returns whether it passed.
 
     A test that cannot run here raises test_utils.PrerequisiteMissingError instead.
     """
@@ -16,7 +18,7 @@ class HarnessTestFunction(Protocol):
     __name__: str
     __doc__: str | None
 
-    def __call__(self) -> bool:
+    def __call__(self, settings: HarnessSettings, /) -> bool:
         """Run the test and return whether it passed."""
         ...
 

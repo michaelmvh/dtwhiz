@@ -17,7 +17,7 @@ import numpy.typing as npt
 import test_utils
 from score_comparison import ComparisonMode
 from test_registry import HarnessTestRegistry
-from test_utils import RunConfiguration
+from test_utils import HarnessSettings, RunConfiguration
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
@@ -40,7 +40,11 @@ harness_test = REGISTRY.register
 
 
 def _run_random_floats(
-    ref_len: int, query_len: int, num_queries: int, configuration: RunConfiguration
+    settings: HarnessSettings,
+    ref_len: int,
+    query_len: int,
+    num_queries: int,
+    configuration: RunConfiguration,
 ) -> bool:
     """Compare DTWax with dtw-python on uniformly random signals between 0 and 1."""
     # A fresh seed for every run, printed below so that a failure can be reproduced.
@@ -49,7 +53,7 @@ def _run_random_floats(
     reference = random_generator.random(ref_len).astype(np.float32)
     queries = random_generator.random((num_queries, query_len)).astype(np.float32)
 
-    test_passes = test_utils.run_test(reference, queries, configuration)
+    test_passes = test_utils.run_test(reference, queries, configuration, settings)
     print("Passing params:" if test_passes else "Failing params:")
     print(f"seed, ref_len, query_len, num_queries = {seed}, {ref_len}, {query_len}, {num_queries}")
     print(configuration)
@@ -57,7 +61,11 @@ def _run_random_floats(
 
 
 def _run_random_zeros_and_ones(
-    ref_len: int, query_len: int, num_queries: int, configuration: RunConfiguration
+    settings: HarnessSettings,
+    ref_len: int,
+    query_len: int,
+    num_queries: int,
+    configuration: RunConfiguration,
 ) -> bool:
     """Compare DTWax with dtw-python on signals of random 0s and 1s.
 
@@ -69,14 +77,15 @@ def _run_random_zeros_and_ones(
     reference = random_generator.integers(0, 2, ref_len, dtype=np.int32)
     queries = random_generator.integers(0, 2, (num_queries, query_len), dtype=np.int32)
 
-    test_passes = test_utils.run_test(reference, queries, configuration)
+    test_passes = test_utils.run_test(reference, queries, configuration, settings)
     print("Passing params:" if test_passes else "Failing params:")
     print(f"seed, ref_len, query_len, num_queries = {seed}, {ref_len}, {query_len}, {num_queries}")
     print(configuration)
     return test_passes
 
 
-def _sweep(
+def _sweep(  # noqa: PLR0913 (the three axes of the grid, its depth, and how to run it)
+    settings: HarnessSettings,
     ref_batch_counts: list[int],
     query_batch_counts: list[int],
     segment_sizes: list[int],
@@ -95,7 +104,7 @@ def _sweep(
                     segment_size=segment_size,
                     thorough=thorough,
                 )
-                test_passes = _run_random_floats(ref_len, query_len, depth, configuration)
+                test_passes = _run_random_floats(settings, ref_len, query_len, depth, configuration)
                 # Run the test before combining the booleans. Otherwise `and`
                 # would skip it once all_pass is already false.
                 all_pass = all_pass and test_passes
@@ -103,27 +112,29 @@ def _sweep(
 
 
 @harness_test(in_default_set=False)
-def rlarge_qlarge() -> bool:
+def rlarge_qlarge(settings: HarnessSettings) -> bool:
     """Check one large shape, with lengths similar to a protein squiggle and its templates."""
     # numbers chosen to be similar to protein squiggle/template lens, rounded up to a multiple of 64
     configuration = RunConfiguration(
         comparison_mode=ComparisonMode.WITHIN_FLOAT32_ROUNDING, segment_size=8, thorough=True
     )
-    return _run_random_floats(2560, 320, num_queries=20, configuration=configuration)
+    return _run_random_floats(settings, 2560, 320, num_queries=20, configuration=configuration)
 
 
 @harness_test(in_default_set=True)
-def fast_sweep() -> bool:
+def fast_sweep(settings: HarnessSettings) -> bool:
     """Compare scores only, over a grid of shapes with many queries each."""
     ref_batch_counts = [1, 2, 5]
     query_batch_counts = [1, 2, 5]
     segment_sizes = [1, 2, 3, 4, 8]
     depth = 100
-    return _sweep(ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=False)
+    return _sweep(
+        settings, ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=False
+    )
 
 
 @harness_test(in_default_set=True)
-def text_query_file() -> bool:
+def text_query_file(settings: HarnessSettings) -> bool:
     """Compare scores for queries given as a text file instead of the usual binary file.
 
     Every other test writes binary queries, so this is the one that exercises
@@ -134,17 +145,19 @@ def text_query_file() -> bool:
         segment_size=2,
         query_format=test_utils.QueryFormat.TEXT,
     )
-    return _run_random_floats(128, 128, num_queries=3, configuration=configuration)
+    return _run_random_floats(settings, 128, 128, num_queries=3, configuration=configuration)
 
 
 @harness_test(in_default_set=False)
-def thorough_sweep() -> bool:
+def thorough_sweep(settings: HarnessSettings) -> bool:
     """Compare scores and whole cost matrices over a grid of shapes."""
     ref_batch_counts = [1, 2, 5]
     query_batch_counts = [1, 2, 5]
     segment_sizes = [1, 2, 3, 4, 8]
     depth = 10
-    return _sweep(ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=True)
+    return _sweep(
+        settings, ref_batch_counts, query_batch_counts, segment_sizes, depth, thorough=True
+    )
 
 
 def _simulate_padded_squiggle(protein_id: str, segment_size: int) -> npt.NDArray[np.float64]:
@@ -204,7 +217,7 @@ def _simulate_padded_squiggle(protein_id: str, segment_size: int) -> npt.NDArray
 
 
 @harness_test(in_default_set=False)
-def protein_lookup_test() -> bool:
+def protein_lookup_test(settings: HarnessSettings) -> bool:
     """Rank protein templates against one simulated squiggle with DTWax and with dtw-python.
 
     Skipped unless the lab package aminoscribe is installed and the template
@@ -222,8 +235,7 @@ def protein_lookup_test() -> bool:
     templates = test_utils.load_protein_templates(PROTEIN_LOOKUP_DATA_DIR / "bucket_0.pickle")
     print(f"Loaded {len(templates)} templates of length {len(templates[0])}")
 
-    query_format = test_utils.QueryFormat.BINARY
-    ref_data_file, queries_data_file = test_utils.write_data(squiggle, templates, query_format)
+    data_files = test_utils.write_data(squiggle, templates, test_utils.QueryFormat.BINARY)
     shape = test_utils.DataShape(
         ref_len=len(squiggle),
         query_len=len(templates[0]),
@@ -232,14 +244,9 @@ def protein_lookup_test() -> bool:
         # One pass over the reference per query.
         query_batch_size=len(templates[0]),
     )
-    dtwax_scores = test_utils.launch_DTWax(
-        ref_data_file, queries_data_file, shape, query_format=query_format
-    ).scores
+    dtwax_scores = test_utils.launch_DTWax(data_files, shape, settings.toolchain).scores
     # dtw-python is given what the files hold, which is what DTWax read.
-    python_scores = test_utils.launch_python_dtw(
-        test_utils.read_reference_data(ref_data_file),
-        test_utils.read_query_data(queries_data_file, query_format, shape.query_len),
-    )
+    python_scores = test_utils.launch_python_dtw(*test_utils.read_data(data_files, shape.query_len))
 
     scores_match = test_utils.compare_scores(
         dtwax_scores,
@@ -255,7 +262,7 @@ def protein_lookup_test() -> bool:
 
 
 @harness_test(in_default_set=False)
-def debug_a_test() -> bool:
+def debug_a_test(settings: HarnessSettings) -> bool:
     """Compare scores and all four cost matrices exactly, for one hand-picked shape of 0/1 signals.
 
     This DOES NOT work if you have more queries than BLOCK_NUM: the cost
@@ -277,11 +284,11 @@ def debug_a_test() -> bool:
         query_batch_size=query_batch_size,
         thorough=True,
     )
-    return _run_random_zeros_and_ones(ref_len, query_len, num_queries, configuration)
+    return _run_random_zeros_and_ones(settings, ref_len, query_len, num_queries, configuration)
 
 
 @harness_test(in_default_set=False)
-def performance_test() -> bool:
+def performance_test(settings: HarnessSettings) -> bool:
     """Print how long the DTWax kernel takes on a large batch of queries."""
     print("This is the performance test")
     num_queries = 20000
@@ -294,21 +301,15 @@ def performance_test() -> bool:
     random_generator = np.random.default_rng()
     reference = random_generator.random(ref_len).astype(np.float32)
     queries = random_generator.random((num_queries, query_len)).astype(np.float32)
-    ref_data_file, queries_data_file = test_utils.write_data(
-        reference, queries, test_utils.QueryFormat.BINARY
+    data_files = test_utils.write_data(reference, queries, test_utils.QueryFormat.BINARY)
+    shape = test_utils.DataShape(
+        ref_len=ref_len,
+        query_len=query_len,
+        num_queries=num_queries,
+        segment_size=segment_size,
+        query_batch_size=query_batch_size,
     )
-    dtwax_output = test_utils.launch_DTWax(
-        ref_data_file,
-        queries_data_file,
-        test_utils.DataShape(
-            ref_len=ref_len,
-            query_len=query_len,
-            num_queries=num_queries,
-            segment_size=segment_size,
-            query_batch_size=query_batch_size,
-        ),
-        query_format=test_utils.QueryFormat.BINARY,
-    )
+    dtwax_output = test_utils.launch_DTWax(data_files, shape, settings.toolchain)
     kernel_stage = "concurrent_DTW_kernel_launch"
     if kernel_stage not in dtwax_output.timings_in_ms:
         message = f"DTWax did not print a TIMING line for {kernel_stage}."
@@ -318,7 +319,7 @@ def performance_test() -> bool:
 
 
 @harness_test(in_default_set=False)
-def by_data_file_single_query() -> bool:
+def by_data_file_single_query(settings: HarnessSettings) -> bool:
     """Compare all four cost matrices for the first query of a saved data file, and plot them."""
     segment_size = 1
     file_path = SCRIPT_DIR / "passing_ints.txt"
@@ -329,22 +330,14 @@ def by_data_file_single_query() -> bool:
     query = queries[0]
     # The saved file holds the reference and the queries together, but DTWax
     # takes them as two separate files.
-    ref_data_file, queries_data_file = test_utils.write_data(
-        reference, queries, test_utils.QueryFormat.BINARY
-    )
+    data_files = test_utils.write_data(reference, queries, test_utils.QueryFormat.BINARY)
     shape = test_utils.DataShape(
         ref_len=len(reference),
         query_len=len(queries[0]),
         num_queries=len(queries),
         segment_size=segment_size,
     )
-    dtwax_output = test_utils.launch_DTWax(
-        ref_data_file,
-        queries_data_file,
-        shape,
-        thorough=True,
-        query_format=test_utils.QueryFormat.BINARY,
-    )
+    dtwax_output = test_utils.launch_DTWax(data_files, shape, settings.toolchain, thorough=True)
     dtwax_matrices = test_utils.read_and_delete_debug_matrices(dtwax_output, shape)
     # The four cost matrices of the first query, one per channel of the last axis.
     dtwax_matrices_of_first_query = dtwax_matrices[0]
@@ -384,7 +377,7 @@ def by_data_file_single_query() -> bool:
 
     # Add the legend to the figure (position it below the subplots)
     fig.legend(handles=legend_patches, loc="upper center", ncol=2, fontsize=12)
-    plot_path = test_utils.output_directory() / "by_data_file_single_query_diff.png"
+    plot_path = test_utils.output_directory(settings) / "by_data_file_single_query_diff.png"
     plt.savefig(plot_path, dpi=150, bbox_inches="tight")
     print(f"Saved matrix diff plot to {plot_path}")
     plt.close()
@@ -392,7 +385,7 @@ def by_data_file_single_query() -> bool:
 
 
 @harness_test(in_default_set=False)
-def by_data_file() -> bool:
+def by_data_file(settings: HarnessSettings) -> bool:
     """Compare scores for a saved data file and plot where each cost matrix differs."""
     # failing_ints.txt, next to this file, is a known failing case in the same format.
     file_path = SCRIPT_DIR / "passing_ints.txt"
@@ -401,22 +394,14 @@ def by_data_file() -> bool:
         queries = [[float(value) for value in line.strip().split()] for line in data_file]
     # The saved file holds the reference and the queries together, but DTWax
     # takes them as two separate files.
-    ref_data_file, queries_data_file = test_utils.write_data(
-        reference, queries, test_utils.QueryFormat.BINARY
-    )
+    data_files = test_utils.write_data(reference, queries, test_utils.QueryFormat.BINARY)
     shape = test_utils.DataShape(
         ref_len=len(reference),
         query_len=len(queries[0]),
         num_queries=len(queries),
         segment_size=2,
     )
-    dtwax_output = test_utils.launch_DTWax(
-        ref_data_file,
-        queries_data_file,
-        shape,
-        thorough=True,
-        query_format=test_utils.QueryFormat.BINARY,
-    )
+    dtwax_output = test_utils.launch_DTWax(data_files, shape, settings.toolchain, thorough=True)
     dtwax_scores = dtwax_output.scores
     dtwax_matrices = test_utils.read_and_delete_debug_matrices(dtwax_output, shape)
     python_scores: list[float] = []
@@ -435,7 +420,7 @@ def by_data_file() -> bool:
         cbar = plt.colorbar(label="Difference", ticks=[0, 1])
         cbar.ax.set_yticklabels(["correct value", "incorrect value"])
         plt.title("Matrix Differences")
-        plot_path = test_utils.output_directory() / f"by_data_file_diff_{i}.png"
+        plot_path = test_utils.output_directory(settings) / f"by_data_file_diff_{i}.png"
         plt.savefig(plot_path)
         print(f"Saved matrix diff plot to {plot_path}")
         plt.close()
@@ -447,7 +432,7 @@ def by_data_file() -> bool:
 
 
 @harness_test(in_default_set=True)
-def random_ints_fast() -> bool:
+def random_ints_fast(settings: HarnessSettings) -> bool:
     """Compare scores only, exactly, for random 0/1 signals at a realistic protein shape."""
     # The median full resolution protein squiggle length is 64 * 410.
     ref_len = 64 * 512
@@ -456,14 +441,14 @@ def random_ints_fast() -> bool:
         comparison_mode=ComparisonMode.EXACT, segment_size=32, query_batch_size=64 * 9
     )
     return _run_random_zeros_and_ones(
-        ref_len, query_len, num_queries=32, configuration=configuration
+        settings, ref_len, query_len, num_queries=32, configuration=configuration
     )
 
 
 @harness_test(in_default_set=False)
-def random_ints_thorough() -> bool:
+def random_ints_thorough(settings: HarnessSettings) -> bool:
     """Compare scores and all four cost matrices exactly, for random 0/1 signals."""
     configuration = RunConfiguration(comparison_mode=ComparisonMode.EXACT, thorough=True)
     return _run_random_zeros_and_ones(
-        ref_len=64 * 10, query_len=64 * 10, num_queries=10, configuration=configuration
+        settings, ref_len=64 * 10, query_len=64 * 10, num_queries=10, configuration=configuration
     )

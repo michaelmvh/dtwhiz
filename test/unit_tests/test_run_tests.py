@@ -6,37 +6,41 @@ import run_tests
 import test_utils
 from run_tests import HarnessTestOutcome, OutcomeStatus
 from test_registry import HarnessTestFunction, RegisteredTest
+from test_utils import HarnessSettings
+
+# The stand-in tests below never build or run anything, so any settings will do.
+SETTINGS = HarnessSettings()
 
 
-def passing_test() -> bool:
+def passing_test(_settings: HarnessSettings) -> bool:
     """Stand in for a test whose results matched."""
     return True
 
 
-def failing_test() -> bool:
+def failing_test(_settings: HarnessSettings) -> bool:
     """Stand in for a test whose results did not match."""
     return False
 
 
-def skipped_test() -> bool:
+def skipped_test(_settings: HarnessSettings) -> bool:
     """Stand in for a test whose prerequisite is absent."""
     message = "the package it needs is not installed"
     raise test_utils.PrerequisiteMissingError(message)
 
 
-def stand_in_that_cannot_build() -> bool:
+def stand_in_that_cannot_build(_settings: HarnessSettings) -> bool:
     """Stand in for a test for which DTWax does not build."""
     message = "Building DTWax failed. stderr:\nhipcc: command not found"
     raise test_utils.DTWaxError(message)
 
 
-def stand_in_with_invalid_shape() -> bool:
+def stand_in_with_invalid_shape(_settings: HarnessSettings) -> bool:
     """Stand in for a test that asks for a shape DTWax cannot process."""
     message = "ref_len (100) must be a multiple of 64"
     raise test_utils.InvalidShapeError(message)
 
 
-def stand_in_with_a_defect() -> bool:
+def stand_in_with_a_defect(_settings: HarnessSettings) -> bool:
     """Stand in for a test that crashes because of a programming error."""
     message = "list index out of range"
     raise IndexError(message)
@@ -44,17 +48,17 @@ def stand_in_with_a_defect() -> bool:
 
 def test_each_way_a_test_can_end_becomes_the_right_outcome() -> None:
     """Pass and fail come from the return value; skip and errors from the exception type."""
-    assert run_tests.run_one_test(passing_test) == HarnessTestOutcome(
+    assert run_tests.run_one_test(passing_test, SETTINGS) == HarnessTestOutcome(
         "passing_test", OutcomeStatus.PASSED
     )
-    assert run_tests.run_one_test(failing_test).status is OutcomeStatus.FAILED
-    assert run_tests.run_one_test(skipped_test) == HarnessTestOutcome(
+    assert run_tests.run_one_test(failing_test, SETTINGS).status is OutcomeStatus.FAILED
+    assert run_tests.run_one_test(skipped_test, SETTINGS) == HarnessTestOutcome(
         "skipped_test", OutcomeStatus.SKIPPED, "the package it needs is not installed"
     )
-    build_failure = run_tests.run_one_test(stand_in_that_cannot_build)
+    build_failure = run_tests.run_one_test(stand_in_that_cannot_build, SETTINGS)
     assert build_failure.status is OutcomeStatus.FAILED
     assert "hipcc: command not found" in build_failure.reason
-    invalid_shape = run_tests.run_one_test(stand_in_with_invalid_shape)
+    invalid_shape = run_tests.run_one_test(stand_in_with_invalid_shape, SETTINGS)
     assert invalid_shape.status is OutcomeStatus.FAILED
     assert "ref_len (100)" in invalid_shape.reason
 
@@ -62,12 +66,12 @@ def test_each_way_a_test_can_end_becomes_the_right_outcome() -> None:
 def test_a_programming_error_is_not_turned_into_an_outcome() -> None:
     """An unexpected exception ends the run with a traceback instead of being counted."""
     with pytest.raises(IndexError):
-        run_tests.run_one_test(stand_in_with_a_defect)
+        run_tests.run_one_test(stand_in_with_a_defect, SETTINGS)
 
 
 def test_every_selected_test_runs_even_after_a_failure() -> None:
     """One outcome per test, in order: a failure does not stop the run."""
-    outcomes = run_tests.run_tests([failing_test, skipped_test, passing_test])
+    outcomes = run_tests.run_tests([failing_test, skipped_test, passing_test], SETTINGS)
 
     assert [outcome.status for outcome in outcomes] == [
         OutcomeStatus.FAILED,
@@ -95,7 +99,7 @@ def test_exit_code_is_non_zero_exactly_when_a_test_failed(
     """Failures, including build failures, give exit code 1; skips alone do not."""
     registered_tests = [RegisteredTest(test, in_default_set=True) for test in tests_to_run]
 
-    assert run_tests.main([], registered_tests) == expected_exit_code
+    assert run_tests.main([], registered_tests, environment={}) == expected_exit_code
 
 
 def test_summary_names_each_test_that_did_not_pass_with_its_reason(
@@ -103,7 +107,7 @@ def test_summary_names_each_test_that_did_not_pass_with_its_reason(
 ) -> None:
     """The summary lists failed and skipped tests with reasons, then the three counts."""
     outcomes = run_tests.run_tests(
-        [passing_test, failing_test, skipped_test, stand_in_that_cannot_build]
+        [passing_test, failing_test, skipped_test, stand_in_that_cannot_build], SETTINGS
     )
     capsys.readouterr()
 

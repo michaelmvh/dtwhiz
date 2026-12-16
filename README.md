@@ -33,6 +33,9 @@ The harness has its own unit tests in `test/unit_tests`, which need no GPU:
 ```
 uv run pytest
 ```
+They include end-to-end runs of `run_tests.py` against a stand-in for DTWax (`test/unit_tests/fake_dtwax_build.py` and `fake_dtwax_main.py`): a plain 32-bit DTW on the CPU that reads the same files and prints the same output, and that can be told to compute wrong results to prove the harness reports them. The stand-in is a test double. A run against it shows that the harness works and says nothing about the GPU kernel.
+
+The harness finds DTWax through three environment variables, each a command line that replaces the default: `DTWAX_BUILD_COMMAND` (default `build/build_DTWax_v2.sh`), `DTWAX_RUN_COMMAND` (default `src/main`) and `DTWAX_DEBUG_RUN_COMMAND` (default `src/main_debug`). When any of them is set, `run_tests.py` prints a warning that it is not testing the repository's DTWax.
 
 # Acknowledgements
 

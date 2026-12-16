@@ -52,7 +52,7 @@ def test_protein_lookup_is_skipped_when_aminoscribe_is_not_installed(
     monkeypatch.setitem(sys.modules, "aminoscribe", None)
     monkeypatch.setitem(sys.modules, "aminoscribe.aminoscribe", None)
 
-    outcome = run_tests.run_one_test(tests.protein_lookup_test)
+    outcome = run_tests.run_one_test(tests.protein_lookup_test, test_utils.HarnessSettings())
 
     assert outcome.status is OutcomeStatus.SKIPPED
     assert "aminoscribe is not installed" in outcome.reason
@@ -64,7 +64,7 @@ def test_protein_lookup_is_skipped_when_aminoscribe_rejects_the_arguments(
     """A package version with another signature is a missing prerequisite, not a crash."""
     _install_stand_in_aminoscribe(monkeypatch, stand_in_generate_squiggle_without_norm_cutoff)
 
-    outcome = run_tests.run_one_test(tests.protein_lookup_test)
+    outcome = run_tests.run_one_test(tests.protein_lookup_test, test_utils.HarnessSettings())
 
     assert outcome.status is OutcomeStatus.SKIPPED
     assert "does not accept the arguments" in outcome.reason
@@ -78,7 +78,7 @@ def test_protein_lookup_is_skipped_when_the_template_data_is_absent(
     _install_stand_in_aminoscribe(monkeypatch, stand_in_generate_squiggle)
     monkeypatch.setattr(tests, "PROTEIN_LOOKUP_DATA_DIR", tmp_path / "protein_lookup_test_data")
 
-    outcome = run_tests.run_one_test(tests.protein_lookup_test)
+    outcome = run_tests.run_one_test(tests.protein_lookup_test, test_utils.HarnessSettings())
 
     assert outcome.status is OutcomeStatus.SKIPPED
     assert "bucket_0.pickle does not exist" in outcome.reason

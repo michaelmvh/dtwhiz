@@ -1,6 +1,7 @@
 """Unit tests for the test registry and for choosing tests on the command line."""
 
 import inspect
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -8,13 +9,16 @@ import run_tests
 import tests
 from test_registry import HarnessTestRegistry, RegisteredTest
 
+if TYPE_CHECKING:
+    from test_utils import HarnessSettings
 
-def first_stand_in() -> bool:
+
+def first_stand_in(_settings: HarnessSettings) -> bool:
     """Stand in for a test of the default set."""
     return True
 
 
-def second_stand_in() -> bool:
+def second_stand_in(_settings: HarnessSettings) -> bool:
     """Stand in for a test outside the default set.
 
     This second paragraph is not part of its summary.
@@ -22,7 +26,7 @@ def second_stand_in() -> bool:
     return True
 
 
-def third_stand_in() -> bool:
+def third_stand_in(_settings: HarnessSettings) -> bool:
     """Stand in for another test of the default set."""
     return True
 
@@ -78,7 +82,7 @@ def test_a_usage_error_exits_with_code_2_and_runs_nothing(
 ) -> None:
     """Exit code 2 is argparse's, distinct from 1 for a failed test."""
     with pytest.raises(SystemExit) as exit_info:
-        run_tests.main(["no_such_test"], STAND_IN_TESTS)
+        run_tests.main(["no_such_test"], STAND_IN_TESTS, environment={})
 
     assert exit_info.value.code == 2
     assert "No test is named no_such_test" in capsys.readouterr().err
@@ -88,7 +92,7 @@ def test_list_prints_every_test_with_its_summary_and_runs_none(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """--list shows name, default marker and the first docstring line, then exits 0."""
-    assert run_tests.main(["--list"], STAND_IN_TESTS) == 0
+    assert run_tests.main(["--list"], STAND_IN_TESTS, environment={}) == 0
 
     listing = capsys.readouterr().out.splitlines()
     assert listing == [
@@ -100,7 +104,7 @@ def test_list_prints_every_test_with_its_summary_and_runs_none(
 
 def test_named_tests_are_the_ones_that_run(capsys: pytest.CaptureFixture[str]) -> None:
     """Main runs what was selected: one outcome line per named test."""
-    assert run_tests.main(["second_stand_in"], STAND_IN_TESTS) == 0
+    assert run_tests.main(["second_stand_in"], STAND_IN_TESTS, environment={}) == 0
 
     output = capsys.readouterr().out
     assert "Test 1: second_stand_in" in output

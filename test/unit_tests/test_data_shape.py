@@ -95,13 +95,12 @@ def test_an_invalid_shape_is_rejected_before_anything_is_built(
     configuration = RunConfiguration(comparison_mode=ComparisonMode.EXACT, segment_size=2)
 
     with pytest.raises(test_utils.InvalidShapeError, match="ref_len"):
-        test_utils.run_test(reference, queries, configuration)
+        test_utils.run_test(reference, queries, configuration, test_utils.HarnessSettings())
 
-    ref_data_file, queries_data_file = test_utils.write_data(reference, queries, QueryFormat.BINARY)
+    data_files = test_utils.write_data(reference, queries, QueryFormat.BINARY)
     with pytest.raises(test_utils.InvalidShapeError, match="ref_len"):
         test_utils.launch_DTWax(
-            ref_data_file,
-            queries_data_file,
+            data_files,
             DataShape(ref_len=192, query_len=128, num_queries=1, segment_size=2),
-            query_format=QueryFormat.BINARY,
+            test_utils.REAL_DTWAX_TOOLCHAIN,
         )

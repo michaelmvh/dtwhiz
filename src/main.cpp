@@ -305,8 +305,12 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   TIMERSTOP(concurrent_DTW_kernel_launch)
   TIMERSTART(print_results)
   // Print final output
+  // One row per read, in the order of the query file. The test harness (test/test_utils.py)
+  // takes every line after "Results:" that starts with four numbers as a row and its last
+  // field as the score, so the header below must not start with a number.
   std::cout << "Results:\n";
-  std::cout << "QUERY_LEN\t"
+  std::cout << "read_index\t"
+            << "QUERY_LEN\t"
             << "REF_LEN\t"
             << "DTW-score\n";
   for (index_t j = 0; j < NUM_READS; j++)

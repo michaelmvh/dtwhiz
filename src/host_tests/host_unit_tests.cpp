@@ -114,8 +114,70 @@ namespace
     {
       CHECK(result.arguments->reference_file == "reference.txt");
       CHECK(result.arguments->query_file == "queries.bin");
+      // Without the option the query file is binary, as before the option existed.
+      CHECK(result.arguments->query_file_format == QueryFileFormat::binary);
     }
     CHECK(result.error_message.empty());
+  }
+
+  void testCommandLineQueryFormatOption()
+  {
+    struct AcceptedCommandLine
+    {
+      std::vector<std::string> arguments;
+      QueryFileFormat expected_format;
+    };
+    const std::vector<AcceptedCommandLine> accepted_command_lines = {
+        {.arguments = {"reference.txt", "queries", "--query-format", "text"}, .expected_format = QueryFileFormat::text},
+        {.arguments = {"reference.txt", "queries", "--query-format", "binary"}, .expected_format = QueryFileFormat::binary},
+        // The option may also come first or between the file names, or use an equals sign.
+        {.arguments = {"--query-format", "text", "reference.txt", "queries"}, .expected_format = QueryFileFormat::text},
+        {.arguments = {"reference.txt", "--query-format", "text", "queries"}, .expected_format = QueryFileFormat::text},
+        {.arguments = {"reference.txt", "queries", "--query-format=text"}, .expected_format = QueryFileFormat::text},
+        {.arguments = {"reference.txt", "queries", "--query-format=binary"}, .expected_format = QueryFileFormat::binary},
+    };
+    for (const AcceptedCommandLine &command_line : accepted_command_lines)
+    {
+      const CommandLineParseResult result = parseCommandLine(command_line.arguments);
+      CHECK(result.arguments.has_value());
+      if (result.arguments.has_value())
+      {
+        CHECK(result.arguments->reference_file == "reference.txt");
+        CHECK(result.arguments->query_file == "queries");
+        CHECK(result.arguments->query_file_format == command_line.expected_format);
+      }
+    }
+  }
+
+  void testCommandLineWithWrongOptions()
+  {
+    struct RejectedCommandLine
+    {
+      std::vector<std::string> arguments;
+      std::string expected_text_in_message;
+    };
+    const std::vector<RejectedCommandLine> rejected_command_lines = {
+        {.arguments = {"reference.txt", "queries", "--query-format", "csv"}, .expected_text_in_message = "unknown value 'csv'"},
+        {.arguments = {"reference.txt", "queries", "--query-format=TEXT"}, .expected_text_in_message = "unknown value 'TEXT'"},
+        {.arguments = {"reference.txt", "queries", "--query-format="}, .expected_text_in_message = "unknown value ''"},
+        {.arguments = {"reference.txt", "queries", "--query-format"}, .expected_text_in_message = "needs a value"},
+        {.arguments = {"reference.txt", "queries", "--format", "text"}, .expected_text_in_message = "unknown option '--format'"},
+        {.arguments = {"reference.txt", "queries", "--query-formats=text"}, .expected_text_in_message = "unknown option '--query-formats=text'"},
+        {.arguments = {"reference.txt", "queries", "-q"}, .expected_text_in_message = "unknown option '-q'"},
+        // The option's value is not counted as a file name.
+        {.arguments = {"reference.txt", "--query-format", "text"}, .expected_text_in_message = "expected 2 file names"},
+    };
+    for (const RejectedCommandLine &command_line : rejected_command_lines)
+    {
+      const CommandLineParseResult result = parseCommandLine(command_line.arguments);
+      CHECK(!result.arguments.has_value());
+      const bool message_is_as_expected = result.error_message.find(command_line.expected_text_in_message) != std::string::npos;
+      CHECK(message_is_as_expected);
+      if (!message_is_as_expected)
+      {
+        fprintf(stderr, "  the message was: %s\n", result.error_message.c_str());
+      }
+    }
   }
 
   void testCommandLineWithWrongNumberOfFileNames()
@@ -137,7 +199,7 @@ namespace
   void testCommandLineUsageNamesTheProgramAndBothFiles()
   {
     const std::string usage = commandLineUsage("./main");
-    CHECK(usage.starts_with("Usage: ./main <reference_file> <query_file>"));
+    CHECK(usage.starts_with("Usage: ./main <reference_file> <query_file> [--query-format text|binary]\n"));
     CHECK(usage.ends_with("\n"));
     // The exit codes are part of the interface that the test harness relies on.
     static_assert(exit_code_for_unusable_input == 1);
@@ -421,6 +483,8 @@ namespace
   void runAllTests()
   {
     testCommandLineWithTwoFileNames();
+    testCommandLineQueryFormatOption();
+    testCommandLineWithWrongOptions();
     testCommandLineWithWrongNumberOfFileNames();
     testCommandLineUsageNamesTheProgramAndBothFiles();
 

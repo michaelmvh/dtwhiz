@@ -55,7 +55,7 @@ hipStream_t stream_var[STREAM_NUM];
 // Loads the two input files, runs the DTW kernel on every query and prints the scores.
 // Returns the exit code of the program. The readers report an unusable input file by
 // throwing std::runtime_error, which main catches.
-static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &query_data_file)
+static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &query_data_file, QueryFileFormat query_file_format)
 {
   auto start = std::chrono::high_resolution_clock::now();
 
@@ -147,8 +147,16 @@ static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &
   TIMERSTART(load_data)
 
   readRefFromTxt(ref_data_file, temp_host_ref, REF_LEN);
-  // readQueriesFromTxt(query_data_file, host_query, NUM_READS, QUERY_LEN);
-  readQueriesFromBin(query_data_file, host_query, NUM_READS, QUERY_LEN);
+  // The format of the query file is chosen on the command line (--query-format)
+  switch (query_file_format)
+  {
+  case QueryFileFormat::text:
+    readQueriesFromTxt(query_data_file, host_query, NUM_READS, QUERY_LEN);
+    break;
+  case QueryFileFormat::binary:
+    readQueriesFromBin(query_data_file, host_query, NUM_READS, QUERY_LEN);
+    break;
+  }
 
 #ifdef HIP_DEBUG
   // Output the data to verify it was read correctly
@@ -350,7 +358,9 @@ int main(int argc, char **argv)
                 << commandLineUsage(program_name);
       return exit_code_for_wrong_command_line;
     }
-    return runDTWaxOnFiles(parsed_command_line.arguments->reference_file, parsed_command_line.arguments->query_file);
+    return runDTWaxOnFiles(parsed_command_line.arguments->reference_file,
+                           parsed_command_line.arguments->query_file,
+                           parsed_command_line.arguments->query_file_format);
   }
   catch (const std::exception &error)
   {

@@ -1,0 +1,88 @@
+# Single source of truth for the Python test harness under test/: its runtime
+# dependencies, its development tools, and the configuration of every check
+# that .github/workflows/python.yml enforces. Exact versions of everything,
+# including transitive dependencies, are pinned in uv.lock.
+#
+#   uv sync                      # create .venv with the locked versions
+#   uv run ruff format --check
+#   uv run ruff check
+#   uv run mypy
+#   uv run pyright
+
+[project]
+name = "dtwhiz-test-harness"
+version = "0.0.0"
+description = "Test harness that compares the DTWax HIP kernel's scores with dtw-python"
+# The harness is developed and checked against Python 3.14.
+requires-python = ">=3.14"
+dependencies = [
+    "dtw-python==1.9.0",
+    "matplotlib==3.11.2",
+    "numpy==2.5.5",
+    "scipy==1.18.1",
+]
+
+[dependency-groups]
+dev = [
+    "mypy==2.5.0",
+    "pyright==1.1.414",
+    "ruff==0.17.7",
+    # Type stubs for scipy, which ships none of its own. The first three
+    # version components track the scipy version above.
+    "scipy-stubs==1.18.1.1",
+]
+
+[tool.uv]
+# The harness is a directory of scripts, not an installable package.
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+# The harness modules import each other as top-level modules (`import test_utils`).
+src = ["test"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    # Conflicts with the formatter, which decides trailing commas itself.
+    "COM812",
+    # D203 and D211 contradict each other, as do D212 and D213. Keep D211 (no
+    # blank line before a class docstring) and D212 (summary on the first line).
+    "D203",
+    "D213",
+    # The harness reports its progress and results by printing on purpose.
+    "T201",
+    # test/ is a directory of scripts run as `python run_tests.py`, not a
+    # package, so it has no __init__.py.
+    "INP001",
+    # FIX002 flags every TODO and TD003 demands an issue link for each. The
+    # TODO(test-harness-repair) comments mark work owned by a later pull
+    # request that has no issue yet. TD002 (name the owner) stays enforced.
+    "FIX002",
+    "TD003",
+    # This repository does not put a copyright header in each file; the
+    # licenses live in the LICENSE_* files at the top level.
+    "CPY001",
+]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+warn_unreachable = true
+files = ["test", "typings"]
+# typings/ holds the local stubs for the two imports that ship no type
+# information (dtw-python and the lab's aminoscribe package).
+mypy_path = ["typings"]
+
+[tool.pyright]
+pythonVersion = "3.14"
+typeCheckingMode = "strict"
+include = ["test", "typings"]
+# The harness modules import each other as top-level modules (`import test_utils`).
+extraPaths = ["test"]
+stubPath = "typings"
+# matplotlib annotates the `**kwargs` of most plotting functions with nothing,
+# so strict mode would report every such call as "partially unknown". Unknown
+# variables, arguments, parameters and return values are all still reported.
+reportUnknownMemberType = false

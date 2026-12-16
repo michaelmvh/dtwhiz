@@ -1,0 +1,42 @@
+name: Python checks
+
+# Formatting, linting and strict type checking of the test harness under test/.
+# The tests themselves need an AMD GPU and hipcc, so they are not run here.
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  python-checks:
+    name: ruff, mypy and pyright
+    # A pull request from a branch of this repository already gets a push run,
+    # so only run for pushes and for pull requests from forks.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.12.21"
+          enable-cache: true
+
+      # Python comes from .python-version, and every package version,
+      # including ruff, mypy and pyright, from uv.lock.
+      - name: Install Python and the locked dependencies
+        run: uv sync --locked
+
+      - name: Check formatting
+        run: uv run --locked ruff format --check
+
+      - name: Lint
+        run: uv run --locked ruff check
+
+      - name: Type check with mypy
+        run: uv run --locked mypy
+
+      - name: Type check with pyright
+        run: uv run --locked pyright

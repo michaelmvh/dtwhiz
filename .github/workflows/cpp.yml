@@ -106,7 +106,7 @@ jobs:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     env:
-      SHELL_SCRIPTS: build/build_DTWax_v2.sh test/run_tests.sh
+      SHELL_SCRIPTS: build/build_DTWax_v2.sh test/run_tests.sh cpu_emulation/generate_data_dims.sh
     steps:
       - uses: actions/checkout@v7.0.1
 

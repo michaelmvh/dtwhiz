@@ -5,6 +5,7 @@
 // function called from main, and the exit code is 1 if any CHECK failed.
 
 #include "../include/batch_plan.hpp"
+#include "../include/command_line.hpp"
 #include "../include/read_from_binary.hpp"
 #include "../include/read_from_txt.hpp"
 #include "../include/reference_rearrangement.hpp"
@@ -102,6 +103,46 @@ namespace
 
   // A value that no test file contains, to recognise places a reader did not write to.
   constexpr value_t untouched = -999.0f;
+
+  // ~~~ Command line ~~~
+
+  void testCommandLineWithTwoFileNames()
+  {
+    const CommandLineParseResult result = parseCommandLine({"reference.txt", "queries.bin"});
+    CHECK(result.arguments.has_value());
+    if (result.arguments.has_value())
+    {
+      CHECK(result.arguments->reference_file == "reference.txt");
+      CHECK(result.arguments->query_file == "queries.bin");
+    }
+    CHECK(result.error_message.empty());
+  }
+
+  void testCommandLineWithWrongNumberOfFileNames()
+  {
+    const std::vector<std::vector<std::string>> wrong_command_lines = {
+        {},
+        {"reference.txt"},
+        {"reference.txt", "queries.bin", "one_too_many"},
+    };
+    for (const std::vector<std::string> &wrong_command_line : wrong_command_lines)
+    {
+      const CommandLineParseResult result = parseCommandLine(wrong_command_line);
+      CHECK(!result.arguments.has_value());
+      CHECK(result.error_message.find("expected 2 file names") != std::string::npos);
+      CHECK(result.error_message.find("got " + std::to_string(wrong_command_line.size())) != std::string::npos);
+    }
+  }
+
+  void testCommandLineUsageNamesTheProgramAndBothFiles()
+  {
+    const std::string usage = commandLineUsage("./main");
+    CHECK(usage.starts_with("Usage: ./main <reference_file> <query_file>"));
+    CHECK(usage.ends_with("\n"));
+    // The exit codes are part of the interface that the test harness relies on.
+    static_assert(exit_code_for_unusable_input == 1);
+    static_assert(exit_code_for_wrong_command_line == 2);
+  }
 
   // ~~~ Reference text reader ~~~
 
@@ -379,6 +420,10 @@ namespace
 
   void runAllTests()
   {
+    testCommandLineWithTwoFileNames();
+    testCommandLineWithWrongNumberOfFileNames();
+    testCommandLineUsageNamesTheProgramAndBothFiles();
+
     const TemporaryDirectory directory_for_input_files;
     testReferenceTextReader(directory_for_input_files);
     testQueryTextReader(directory_for_input_files);

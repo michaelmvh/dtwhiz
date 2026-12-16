@@ -34,8 +34,11 @@ All rights reserved.
 #include <string>
 #include <unistd.h>
 #include <chrono>
+#include <exception>
+#include <vector>
 
 #include "include/batch_plan.hpp"
+#include "include/command_line.hpp"
 #include "include/common.hpp"
 #include "include/datatypes.hpp"
 #include "include/data_dims.hpp"
@@ -49,20 +52,12 @@ using namespace FullDTW;
 
 hipStream_t stream_var[STREAM_NUM];
 
-// main deliberately lets the std::runtime_error for bad arguments or unreadable
-// input files escape, which ends the program with the message.
-// NOLINTNEXTLINE(bugprone-exception-escape)
-int main(int argc, char **argv)
+// Loads the two input files, runs the DTW kernel on every query and prints the scores.
+// Returns the exit code of the program. The readers report an unusable input file by
+// throwing std::runtime_error, which main catches.
+static int runDTWaxOnFiles(const std::string &ref_data_file, const std::string &query_data_file)
 {
   auto start = std::chrono::high_resolution_clock::now();
-
-  // The program needs two arguments, the filenames containing the reference and query signals
-  if (argc != 3)
-  {
-    throw std::runtime_error("Error: Invalid number of arguments.\nUsage: " + std::string(argv[0]) + " <reference data file name> <query data file name>");
-  }
-  std::string ref_data_file = argv[1];
-  std::string query_data_file = argv[2];
 
 #ifdef HIP_DEBUG
   printf("REF_LEN=%0d\n", REF_LEN);
@@ -336,4 +331,36 @@ int main(int argc, char **argv)
   std::chrono::duration<double, std::milli> duration = end - start; // Output the results
   std::cout << "Execution time: " << duration.count() << " ms" << std::endl;
   return 0;
+}
+
+int main(int argc, char **argv)
+{
+  // Nothing may be thrown out of main: that would end the program with an abort
+  // (and a core dump) instead of a message and an exit code.
+  try
+  {
+    // argc is 0 only if the program was started without even its own name.
+    const std::string program_name = argc > 0 ? argv[0] : "main";
+    const std::vector<std::string> arguments_after_program_name(argv + (argc > 0 ? 1 : 0), argv + argc);
+
+    const CommandLineParseResult parsed_command_line = parseCommandLine(arguments_after_program_name);
+    if (!parsed_command_line.arguments.has_value())
+    {
+      std::cerr << "Error: " << parsed_command_line.error_message << "\n"
+                << commandLineUsage(program_name);
+      return exit_code_for_wrong_command_line;
+    }
+    return runDTWaxOnFiles(parsed_command_line.arguments->reference_file, parsed_command_line.arguments->query_file);
+  }
+  catch (const std::exception &error)
+  {
+    // The readers' messages already start with "Error: " and name the file.
+    fprintf(stderr, "%s\n", error.what());
+    return exit_code_for_unusable_input;
+  }
+  catch (...)
+  {
+    fprintf(stderr, "Error: stopped by an exception that is not a std::exception.\n");
+    return exit_code_for_unusable_input;
+  }
 }

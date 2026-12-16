@@ -134,7 +134,11 @@ __global__ void DTW(val_t *ref, val_t *query, val_t *dist,
 #if REF_BATCH > 1
   // used to store last col of matrix (when reference is broken up into batches)
   __shared__ val_t penalty_last_col[QUERY_BATCH_SIZE];
-  val_t last_col_penalty_shuffled;
+  // Initialized only so that the first shuffles below do not read an indeterminate value.
+  // No result depends on it: a value is stored into penalty_last_col from wave
+  // TWICE_WARP_SIZE_MINUS_ONE on, and by then every thread holds a real penalty
+  // that was shuffled down from the last thread.
+  val_t last_col_penalty_shuffled = INFINITY;
 #endif
 
 #pragma unroll

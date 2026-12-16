@@ -1,7 +1,8 @@
 name: Python checks
 
-# Formatting, linting and strict type checking of the test harness under test/.
-# The tests themselves need an AMD GPU and hipcc, so they are not run here.
+# Formatting, linting and strict type checking of the test harness under test/,
+# and the unit tests of the harness itself (test/unit_tests). The DTWax tests
+# need an AMD GPU and hipcc, so they are not run against the real binary here.
 
 on: [push, pull_request]
 
@@ -10,7 +11,7 @@ permissions:
 
 jobs:
   python-checks:
-    name: ruff, mypy and pyright
+    name: ruff, mypy, pyright and pytest
     # A pull request from a branch of this repository already gets a push run,
     # so only run for pushes and for pull requests from forks.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
@@ -40,3 +41,6 @@ jobs:
 
       - name: Type check with pyright
         run: uv run --locked pyright
+
+      - name: Unit test the harness with pytest
+        run: uv run --locked pytest

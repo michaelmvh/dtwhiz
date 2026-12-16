@@ -142,7 +142,7 @@ def protein_lookup_test() -> bool:
         print(f"Loaded {len(templates)} templates of length {len(templates[0])}")
 
         # Run a dtwax based lookup test
-        ref_data_file = SCRIPT_DIR / "temp_ref.data"
+        ref_data_file = test_utils.scratch_directory() / "reference.data"
         squiggle_path = test_utils.write_reference_data(squiggle, ref_data_file)
         templates_path = SCRIPT_DIR / "protein_lookup_test_data" / f"queries_binary_{bucket}.txt"
         dtwax_scores, stdout = test_utils.launch_DTWax(
@@ -339,7 +339,9 @@ def by_data_file_single_query() -> bool:
 
     # Add the legend to the figure (position it below the subplots)
     fig.legend(handles=legend_patches, loc="upper center", ncol=2, fontsize=12)
-    plt.savefig("cost_matrix_diff.png", dpi=150, bbox_inches="tight")
+    plot_path = test_utils.output_directory() / "by_data_file_single_query_diff.png"
+    plt.savefig(plot_path, dpi=150, bbox_inches="tight")
+    print(f"Saved matrix diff plot to {plot_path}")
     plt.close()
     return all(bool(np.all(diff)) for diff in diffs)
 
@@ -382,7 +384,9 @@ def by_data_file() -> bool:
         cbar = plt.colorbar(label="Difference", ticks=[0, 1])
         cbar.ax.set_yticklabels(["correct value", "incorrect value"])
         plt.title("Matrix Differences")
-        plt.savefig(f"cost_matrix_diff_{i}.png")
+        plot_path = test_utils.output_directory() / f"by_data_file_diff_{i}.png"
+        plt.savefig(plot_path)
+        print(f"Saved matrix diff plot to {plot_path}")
         plt.close()
 
     return all(
@@ -477,7 +481,7 @@ def random_ints_thorough() -> bool:
         cbar = plt.colorbar(label="Difference", ticks=[0, 1])
         cbar.ax.set_yticklabels(["correct value", "incorrect value"])
         plt.title("Matrix Differences")
-        plot_path = SCRIPT_DIR / "matrix_diffs" / f"cost_matrix_diff_{i}.png"
+        plot_path = test_utils.output_directory() / f"random_ints_thorough_diff_{i}.png"
         plt.savefig(plot_path)
         print(f"Saved matrix diff plot to {plot_path}")
         plt.close()

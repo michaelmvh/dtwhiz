@@ -7,6 +7,9 @@ src/host_tests/host_unit_tests.dSYM/
 # Ignore temp files
 *.temp
 
+# Plots and saved cases that the test harness writes on request
+test/test_output/
+
 # Ignore all __pycache__ directories and compiled Python files
 __pycache__/
 *.py[cod]

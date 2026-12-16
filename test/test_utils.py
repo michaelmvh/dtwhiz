@@ -1,11 +1,14 @@
 """Helpers that build and run DTWax and compare its results with dtw-python."""
 
+import atexit
 import functools
 import math
 import multiprocessing as mp
 import re
+import shutil
 import struct
 import subprocess
+import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -27,7 +30,9 @@ type PythonCostMatrix = npt.NDArray[np.float64]
 type DebugCostMatrices = npt.NDArray[np.float32]
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-EXE_DIR = SCRIPT_DIR / "dtwax_executables"
+# The one place where the harness saves anything meant to be looked at later,
+# such as plots. It is created on demand and ignored by git.
+OUTPUT_DIR = SCRIPT_DIR / "test_output"
 
 # DTWax writes one `float4` per cost matrix cell: four 32-bit floats.
 FLOATS_PER_DEBUG_CELL = 4
@@ -36,6 +41,24 @@ BYTES_PER_DEBUG_CELL = 16
 
 class DTWaxError(RuntimeError):
     """Building or running DTWax failed, or its output was not what the harness expects."""
+
+
+@functools.cache
+def scratch_directory() -> Path:
+    """Return this process's directory for temporary data files, creating it on first use.
+
+    It lives in the system's temporary directory, not in the source tree, and
+    is deleted when the process exits.
+    """
+    directory = Path(tempfile.mkdtemp(prefix="dtwax_test_harness_"))
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
+    return directory
+
+
+def output_directory() -> Path:
+    """Return the directory for plots and other kept output, creating it if needed."""
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    return OUTPUT_DIR
 
 
 def run_test(
@@ -72,8 +95,6 @@ def read_debug_matrix(
     data = debug_file.read_bytes()
 
     num_cells = len(data) // BYTES_PER_DEBUG_CELL
-    print(f"len(data)={len(data)}")
-    print(f"num_elements={num_cells}")
 
     cells = [
         struct.unpack(
@@ -122,13 +143,14 @@ def write_query_data(queries: SignalBatch, file_path: Path) -> Path:
 
 
 def write_data(reference: Signal, queries: SignalBatch) -> tuple[Path, Path]:
-    """Write the reference and the queries to temporary files and return both paths."""
-    ref_data_file = SCRIPT_DIR / "temp_ref.data"
+    """Write the reference and the queries to temporary files and return both paths.
+
+    Each call overwrites the files of the previous one.
+    """
+    ref_data_file = scratch_directory() / "reference.data"
     write_reference_data(reference, ref_data_file)
-    print(f"Wrote reference data to {ref_data_file}")
-    query_data_file = SCRIPT_DIR / "temp_query.data"
+    query_data_file = scratch_directory() / "queries.data"
     write_query_data(queries, query_data_file)
-    print(f"Wrote query data to {query_data_file}")
     return ref_data_file, query_data_file
 
 
@@ -289,16 +311,6 @@ def compare_scores_and_matrices(
     python_results: list[tuple[np.float32, PythonCostMatrix]],
 ) -> bool:
     """Report whether every query's DTWax score and cost matrices match dtw-python's."""
-    print("#dtwax_results##########")
-    print(len(dtwax_results))
-    print("#dtwax_results[0]##########")
-    print(len(dtwax_results[0]))
-    print("#dtwax_results[0][0]##########")
-    print(dtwax_results[0][0])
-    print("#dtwax_results[0][1]##########")
-    print(dtwax_results[0][1].shape)
-    print("############")
-
     print("Analyzing results (scores and cost matrices)")
     python_results_with_all_costs = [
         (score, get_all_python_costs(matrix)) for score, matrix in python_results
@@ -375,10 +387,6 @@ def compare_score_and_matrix(
     """Report whether one query's DTWax score and four cost matrices match dtw-python's."""
     dtwax_score, dtwax_matrices = dtwax_result
     python_score, python_matrices = python_result
-    print("$$$")
-    print(dtwax_matrices.shape)
-    print(len(python_matrices))
-    print("$$$")
     scores_match = compare_score(dtwax_score, python_score)
     print(f"score {dtwax_score} and score {python_score} match: {scores_match}")
     costs_match = compare_matrix(dtwax_matrices[:, :, 0], python_matrices[:, :, 0])

@@ -7,14 +7,11 @@
 #SBATCH -t 00:30:00                # Run time (hh:mm:ss)
 #SBATCH -p devel                   # Desired partition
 
-# Stop at the first failing command, so a failed activation cannot run the tests with the wrong Python.
-set -eo pipefail
+# Submit from the test/ directory: sbatch run_tests.sh [arguments for run_tests.py]
 
-# The virtual environment only exists on the cluster, so shellcheck cannot follow it.
-# shellcheck source=/dev/null
-source ~/py3_env/bin/activate
+# Stop at the first failing command, unset variable or failing pipeline stage.
+set -euo pipefail
 
-# Unset variables become errors only from here on: older activate scripts read unset variables.
-set -u
-
-python run_tests.py
+# uv creates the environment from pyproject.toml and uv.lock at the top of the
+# repository if it does not exist yet, and refuses to run if the lock file is stale.
+uv run --locked python run_tests.py "$@"

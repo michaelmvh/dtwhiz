@@ -37,7 +37,7 @@ with Apple clang on arm64 macOS and with g++ and clang++ on x86-64 Ubuntu
 | `emulator/tracked_float.*` | `TrackedFloat`: a float that knows whether it is initialised and reports every access. |
 | `emulator/memory_checker.*` | Bounds, data-race and cross-block checks on device memory. |
 | `harness/kernel_under_test.cpp` | The one file that includes the kernel. Compiled once per shape and build variant. |
-| `harness/emulated_kernel_run.*` | The host side copied from `src/main.cpp`: buffer sizes, reference rearrangement, query padding. |
+| `harness/emulated_kernel_run.*` | The host side of a launch: device buffers, the reference rearrangement (shared with `src/main.cpp`), query padding. |
 | `harness/reference_dtw.*` | The reference: full-matrix DTW, one cell at a time. |
 | `harness/test_signals.*` | The data sets. |
 | `harness/test_kernel_under_test.cpp` | The test program of one compiled kernel. |
@@ -105,12 +105,15 @@ threads see the same array. A marker object declared just in front of it (see
 the array is. The emulator makes it uninitialised again at the start of every
 block, as it is on a GPU, and checks its bounds like any other buffer.
 
-**The host side** is copied from `src/main.cpp`, with comments saying so: the
-reference is rearranged per tile ("memory coalescing"), the query buffer is
-padded with `WARP_SIZE` zeros, and `dist` and `device_last_row` start
-uninitialised. Buffer sizes are main.cpp's with `BLOCK_NUM` replaced by the
-number of reads in the launch, which makes the bounds as tight as the kernel
-is entitled to.
+**The host side** follows `src/main.cpp`. Shared with it, by including the
+same headers from `src/include/`: the reordering of the reference per tile
+(`reference_rearrangement.hpp`) and the checks on the data dimensions
+(`data_dimension_checks.hpp`). Copied from it, with comments saying so,
+because main.cpp has them inline between HIP calls: padding the query buffer
+with `WARP_SIZE` zeros, and the buffer sizes, with `dist` and
+`device_last_row` starting uninitialised. The sizes are main.cpp's with the
+number of reads per stream replaced by the number of reads in the launch,
+which makes the bounds as tight as the kernel is entitled to.
 
 **Sizes.** The kernel's sizes are macros in a generated `data_dims.hpp`, so
 each shape is a separate compilation. `generate_data_dims.sh` takes the

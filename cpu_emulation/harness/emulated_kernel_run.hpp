@@ -61,10 +61,4 @@ KernelRunResult run_kernel_with_tracked_values(const KernelUnderTest &kernel, co
 KernelRunResult run_kernel_with_plain_floats(const KernelUnderTest &kernel, const TestSignals &signals,
                                              const warp_emulator::Schedule &schedule);
 
-// The "memory coalescing" rearrangement src/main.cpp applies to the reference
-// before uploading it. Exposed for the harness's own tests.
-std::vector<float> rearrange_reference_as_main_does(const std::vector<float> &reference_in_natural_order,
-                                                    int reference_tile_count, int reference_tile_size,
-                                                    int segment_size, int warp_size);
-
 #endif

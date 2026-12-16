@@ -455,21 +455,6 @@ namespace
     }
   }
 
-  void test_reference_rearrangement_matches_main()
-  {
-    std::cout << "the reference is rearranged as src/main.cpp does" << std::endl;
-    // Two tiles of a warp of 4 threads with 2 columns each. Thread j of a tile
-    // owns natural positions 2j and 2j+1; all first columns come first.
-    std::vector<float> natural_order(16);
-    for (std::size_t index = 0; index < natural_order.size(); index++)
-    {
-      natural_order[index] = static_cast<float>(index);
-    }
-    const std::vector<float> expected = {0, 2, 4, 6, 1, 3, 5, 7, 8, 10, 12, 14, 9, 11, 13, 15};
-    expect(rearrange_reference_as_main_does(natural_order, 2, 8, 2, 4) == expected,
-           "first columns of all threads, then second columns, per tile");
-  }
-
 } // namespace
 
 int main()
@@ -485,7 +470,6 @@ int main()
   test_schedules_are_deterministic();
   test_tracked_arithmetic_is_float_arithmetic();
   test_reference_dtw_on_cases_worked_out_by_hand();
-  test_reference_rearrangement_matches_main();
 
   if (failed_expectation_count > 0)
   {

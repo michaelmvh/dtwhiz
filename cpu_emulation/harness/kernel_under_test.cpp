@@ -15,12 +15,19 @@ static_assert(WARP_SIZE == EXPECTED_WARP_SIZE && QUERY_BATCH_SIZE == EXPECTED_QU
                   QUERY_LEN == EXPECTED_QUERY_LEN && NUM_READS == EXPECTED_NUM_READS,
               "data_dims.hpp is not the one generated for this test shape");
 
-// The same checks src/main.cpp makes at start-up, plus the two documented
-// constraints it does not check.
-static_assert(QUERY_LEN >= QUERY_BATCH_SIZE, "QUERY_BATCH_SIZE must be no larger than QUERY_LEN");
-static_assert(REF_BATCH > 0 && REF_LEN % REF_TILE_SIZE == 0, "REF_LEN must be a multiple of WARP_SIZE * SEGMENT_SIZE");
-static_assert(QUERY_LEN % QUERY_BATCH_SIZE == 0, "QUERY_LEN must be a multiple of QUERY_BATCH_SIZE");
-static_assert(QUERY_BATCH_SIZE % WARP_SIZE == 0, "QUERY_BATCH_SIZE must be a multiple of WARP_SIZE");
+// The constraints on the dimensions, checked with the functions src/main.cpp
+// uses for its own static_asserts.
+#include "data_dimension_checks.hpp"
+
+static_assert(queryBatchSizeIsNoLargerThanQueryLength(QUERY_LEN, QUERY_BATCH_SIZE),
+              "QUERY_BATCH_SIZE must be no larger than QUERY_LEN");
+static_assert(queryLengthIsWholeNumberOfQueryBatches(QUERY_LEN, QUERY_BATCH_SIZE),
+              "QUERY_LEN must be a multiple of QUERY_BATCH_SIZE");
+static_assert(queryBatchSizeIsWholeNumberOfWarps(QUERY_BATCH_SIZE, WARP_SIZE),
+              "QUERY_BATCH_SIZE must be a multiple of WARP_SIZE");
+static_assert(referenceHoldsAtLeastOneTile(REF_LEN, SEGMENT_SIZE, WARP_SIZE) &&
+                  referenceLengthIsWholeNumberOfTiles(REF_LEN, SEGMENT_SIZE, WARP_SIZE),
+              "REF_LEN must be a multiple of WARP_SIZE * SEGMENT_SIZE");
 
 // What src/main.cpp and src/include/DTW.hpp include before the kernel.
 #include <cmath>

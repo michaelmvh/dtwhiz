@@ -41,7 +41,8 @@ endif
 # addition into one fused multiply-add on its own. The kernel and the
 # reference DTW ask for every fused operation explicitly, and results are
 # compared bit for bit.
-common_flags := -std=c++20 -O1 -g -ffp-contract=off $(sanitizer_flags) -I. -MMD -MP
+# -I$(kernel_include_directory): the harness uses host headers of the GPU driver, and one file includes the kernel.
+common_flags := -std=c++20 -O1 -g -ffp-contract=off $(sanitizer_flags) -I. -I$(kernel_include_directory) -MMD -MP
 
 # WARNING_FLAGS: the repository's strict warning set, every warning an error.
 # All code here, and the kernel source it includes, is compiled with it.
@@ -62,7 +63,7 @@ endif
 common_flags += $(WARNING_FLAGS)
 
 # Extra flags for kernel_under_test.cpp, the one file that includes the kernel source.
-kernel_flags := $(kernel_warning_relaxations) $(kernel_sanitizer_flags) -Ifake_hip_include -I$(kernel_include_directory)
+kernel_flags := $(kernel_warning_relaxations) $(kernel_sanitizer_flags) -Ifake_hip_include
 
 # ---------------------------------------------------------------------------
 # Test shapes. Each is segment_size:query_batch_size:reference_tiles:query_batches:reads, giving
@@ -168,9 +169,12 @@ endef
 # $(1) segment size, $(2) query batch size, $(3) reads, $(4) shape name, $(5) REF_LEN, $(6) QUERY_LEN, $(7) variant
 define rules_for_one_kernel
 
+# The shape's own directory comes first on the include path, so that its data_dims.hpp
+# is found before a stale one that a GPU build may have left in src/include.
+
 $(build_directory)/shapes/$(4)/$(7)/kernel_under_test.o: harness/kernel_under_test.cpp $(build_directory)/shapes/$(4)/data_dims.hpp Makefile
 	@mkdir -p $$(dir $$@)
-	$(CXX) $(common_flags) $(kernel_flags) -I$(build_directory)/shapes/$(4) $(variant_flags_$(7)) \
+	$(CXX) -I$(build_directory)/shapes/$(4) $(common_flags) $(kernel_flags) $(variant_flags_$(7)) \
 	  -DSHAPE_NAME='"$(4)"' -DVARIANT_NAME='"$(7)"' \
 	  -DEXPECTED_WARP_SIZE=64 -DEXPECTED_SEGMENT_SIZE=$(1) -DEXPECTED_QUERY_BATCH_SIZE=$(2) \
 	  -DEXPECTED_REF_LEN=$(5) -DEXPECTED_QUERY_LEN=$(6) -DEXPECTED_NUM_READS=$(3) \

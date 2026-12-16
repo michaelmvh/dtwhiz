@@ -4,6 +4,9 @@
 
 #include "emulator/memory_checker.hpp"
 
+// Host code shared with the GPU driver (src/include).
+#include "reference_rearrangement.hpp"
+
 using warp_emulator::EmulatedFloat4;
 using warp_emulator::MemoryChecker;
 using warp_emulator::TrackedFloat;
@@ -11,31 +14,6 @@ using warp_emulator::TrackedFloat;
 bool KernelOutputValue::operator==(const KernelOutputValue &other) const
 {
   return is_initialised == other.is_initialised && std::memcmp(&value, &other.value, sizeof(float)) == 0;
-}
-
-// COPIED FROM src/main.cpp ("Rearrange the reference values for memory
-// coalescing on the device"): within each reference tile, the values that the
-// 64 threads need as their first column come first, then the values they need
-// as their second column, and so on. The loop is main.cpp's, with its macros
-// turned into parameters. A later change can make both use one function.
-std::vector<float> rearrange_reference_as_main_does(const std::vector<float> &reference_in_natural_order,
-                                                    int reference_tile_count, int reference_tile_size,
-                                                    int segment_size, int warp_size)
-{
-  std::vector<float> host_ref(reference_in_natural_order.size());
-  std::size_t k = 0;
-  for (int ref_batch = 0; ref_batch < reference_tile_count; ref_batch++)
-  {
-    for (int i = 0; i < segment_size; i++)
-    {
-      for (int j = 0; j < warp_size; j++)
-      {
-        host_ref[k++] =
-            reference_in_natural_order[static_cast<std::size_t>((ref_batch * reference_tile_size) + (j * segment_size) + i)];
-      }
-    }
-  }
-  return host_ref;
 }
 
 namespace
@@ -101,9 +79,12 @@ namespace
                                  : 0,
                              guard_count)
     {
-      const std::vector<float> rearranged_reference =
-          rearrange_reference_as_main_does(signals.reference, kernel.reference_tile_count, kernel.reference_tile_size,
-                                           kernel.segment_size, kernel.warp_size);
+      // The reference is uploaded in the "coalesced" order the kernel reads it
+      // in, produced by the very function src/main.cpp calls.
+      std::vector<float> rearranged_reference(signals.reference.size());
+      rearrangeReferenceForCoalescedReads(signals.reference.data(), rearranged_reference.data(),
+                                          signals.reference.size(), static_cast<std::size_t>(kernel.segment_size),
+                                          static_cast<std::size_t>(kernel.warp_size));
       for (std::size_t index = 0; index < rearranged_reference.size(); index++)
       {
         reference[index] = Value(rearranged_reference[index]);
